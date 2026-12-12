@@ -11,7 +11,7 @@ Tu tarea es analizar la palabra en francés ingresada por el usuario y devolver 
 
 Palabra a buscar: '${data.input_palabra}'
 
-REGLAS ESTRÍCTAS:
+REGLAS ESTRICTAS:
 1. Analiza la entrada del usuario. Si es una forma conjugada o plural, identifica el infinitivo o la raíz y construye tu respuesta basándote en la raíz principal.
 2. Proporciona todos los significados y traducciones principales más relevantes y usados de la palabra (solo la palabra o frase corta por significado, sin explicaciones largas).
 3. IMPORTANTE: En la sección "traducciones", debes proporcionar EXACTAMENTE un ejemplo (campos "ejemplo_frances" y "ejemplo_espanol") por cada significado. Asegúrate estrictamente de que los ejemplos entregados correspondan y apliquen tanto al significado principal como a los sinónimos proporcionados.

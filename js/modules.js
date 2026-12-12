@@ -7,6 +7,7 @@ import { analizadorModule } from './modules/analizador.js';
 import { pronunciadorModule } from './modules/pronunciador.js';
 import { correctorModule } from './modules/corrector.js';
 import { flashcardsModule } from './modules/flashcards.js';
+import { flashcardsFrasesModule } from './modules/flashcards_frases.js';
 import { chatModule } from './modules/chat.js';
 import { gramaticaModule } from './modules/gramatica.js';
 import { quizModule } from './modules/quiz.js';
@@ -23,6 +24,7 @@ export const modules = [
   pronunciadorModule,
   correctorModule,
   flashcardsModule,
+  flashcardsFrasesModule,
   chatModule,
   gramaticaModule,
   quizModule,

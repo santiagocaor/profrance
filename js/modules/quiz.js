@@ -4,7 +4,7 @@ export const quizModule = {
   icon: 'quiz',
   description: 'Quiz semanal basado en lo que has estudiado.',
   inputs: [
-    { id: 'input_estudio', label: 'Resumen de estudio', type: 'textarea', placeholder: 'Qué estudiaste esta semana?' }
+    { id: 'input_estudio', label: 'Resumen de estudio', type: 'textarea', placeholder: '¿Qué estudiaste esta semana?' }
   ],
   generatePrompt: (data) => `Prepárame un quiz personalizado de 5 preguntas basado en: '${data.input_estudio}'.
 No uses opciones múltiples. En su lugar, dame situaciones o frases en español para que yo las traduzca al francés.

@@ -8,6 +8,7 @@ export const chatModule = {
     { id: 'input_tema', label: 'Tema de la charla', type: 'text', placeholder: 'Ej: Hablar sobre pasatiempos' }
   ],
   generatePrompt: (data) => `Actúa como un hablante nativo de francés y entabla un diálogo conmigo sobre '${data.input_tema}'. 
+${data.level_context ? `\nREGLA DE GROUNDING OBLIGATORIA (MARCO CEFR):\nAdapta tu vocabulario y complejidad gramatical al siguiente marco de referencia para el Nivel ${data.input_nivel} (usa únicamente francés correcto, sin imitar errores de estudiantes mostrados como ejemplo en la guía):\n<marco_referencia>\n${data.level_context}\n</marco_referencia>\n` : ''}
 Reglas estrictas: 
 1) Escribe máximo dos frases cortas por turno para mantener la fluidez. 
 2) Mantén el nivel en '${data.input_nivel}'. 

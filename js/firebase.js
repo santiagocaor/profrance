@@ -8,13 +8,16 @@ import {
 } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-auth.js";
 import { 
   getFirestore, 
+  initializeFirestore,
+  persistentLocalCache,
+  persistentMultipleTabManager,
   collection, 
   doc, 
   setDoc, 
   deleteDoc, 
+  updateDoc,
   onSnapshot, 
-  query, 
-  orderBy 
+  query 
 } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js";
 
 const firebaseConfig = {
@@ -29,8 +32,21 @@ const firebaseConfig = {
 
 const app = initializeApp(firebaseConfig);
 export const auth = getAuth(app);
-export const db = getFirestore(app);
 export const googleProvider = new GoogleAuthProvider();
+
+// Inicializar Firestore con soporte de caché persistente multinavegador (IndexedDB)
+let dbInstance;
+try {
+  dbInstance = initializeFirestore(app, {
+    localCache: persistentLocalCache({
+      tabManager: persistentMultipleTabManager()
+    })
+  });
+} catch (e) {
+  console.warn("Firestore persistent cache fallback:", e);
+  dbInstance = getFirestore(app);
+}
+export const db = dbInstance;
 
 export async function loginWithGoogle() {
   try {
@@ -55,14 +71,63 @@ export function onAuthChange(callback) {
   return onAuthStateChanged(auth, callback);
 }
 
-// Sincronización de lecciones y vocabulario guardado
+// ==========================================
+// MÓDULO DICCIONARIO - SINCRONIZACIÓN EN LA NUBE
+// ==========================================
+
+export async function saveDictionaryWordToCloud(userId, wordItem) {
+  if (!userId || !wordItem.id) return;
+  const docRef = doc(db, "users", userId, "dictionary", wordItem.id);
+  await setDoc(docRef, {
+    ...wordItem,
+    updatedAt: new Date().toISOString()
+  }, { merge: true });
+}
+
+export async function deleteDictionaryWordFromCloud(userId, wordId) {
+  if (!userId || !wordId) return;
+  const docRef = doc(db, "users", userId, "dictionary", wordId);
+  await deleteDoc(docRef);
+}
+
+export async function toggleDictionaryFavoriteInCloud(userId, wordId, isFavorite) {
+  if (!userId || !wordId) return;
+  const docRef = doc(db, "users", userId, "dictionary", wordId);
+  await updateDoc(docRef, {
+    isFavorite: Boolean(isFavorite),
+    updatedAt: new Date().toISOString()
+  });
+}
+
+export function subscribeToCloudDictionary(userId, callback) {
+  if (!userId) return () => {};
+  const q = query(
+    collection(db, "users", userId, "dictionary")
+  );
+  return onSnapshot(q, (snapshot) => {
+    const cloudWords = [];
+    snapshot.forEach((docSnap) => {
+      cloudWords.push(docSnap.data());
+    });
+    // Ordenar por fecha descendente (más recientes primero)
+    cloudWords.sort((a, b) => new Date(b.updatedAt || 0) - new Date(a.updatedAt || 0));
+    callback(cloudWords);
+  }, (error) => {
+    console.error("Error en la sincronización en tiempo real del diccionario:", error);
+  });
+}
+
+// ==========================================
+// LECCIONES GUARDADAS - SINCRONIZACIÓN EN LA NUBE
+// ==========================================
+
 export async function saveLessonToCloud(userId, lesson) {
   if (!userId || !lesson.id) return;
   const docRef = doc(db, "users", userId, "saved_lessons", lesson.id);
   await setDoc(docRef, {
     ...lesson,
     updatedAt: new Date().toISOString()
-  });
+  }, { merge: true });
 }
 
 export async function deleteLessonFromCloud(userId, lessonId) {
@@ -78,13 +143,13 @@ export function subscribeToCloudLessons(userId, callback) {
   );
   return onSnapshot(q, (snapshot) => {
     const cloudLessons = [];
-    snapshot.forEach((doc) => {
-      cloudLessons.push(doc.data());
+    snapshot.forEach((docSnap) => {
+      cloudLessons.push(docSnap.data());
     });
     // Ordenar por fecha descendente
     cloudLessons.sort((a, b) => parseInt(b.id || 0) - parseInt(a.id || 0));
     callback(cloudLessons);
   }, (error) => {
-    console.error("Error en la sincronización en tiempo real:", error);
+    console.error("Error en la sincronización en tiempo real de lecciones:", error);
   });
 }

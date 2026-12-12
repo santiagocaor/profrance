@@ -93,7 +93,7 @@ export const lecturaModule = {
 
     return `Genera un texto inmersivo de lectura en francés de Quebec basado en el tema '${data.input_tema}'.
 El nivel debe ser estrictamente '${data.input_nivel}' y la longitud '${data.input_longitud}'.
-${data.level_context ? `\nREGLA DE GROUNDING OBLIGATORIA (MARCO CEFR):\nDebes limitar el vocabulario, las estructuras gramaticales y la complejidad del texto ESTRICTAMENTE a las pautas del siguiente marco de referencia para el Nivel ${data.input_nivel}:\n<marco_referencia>\n${data.level_context}\n</marco_referencia>\n` : ''}
+${data.level_context ? `\nREGLA DE GROUNDING OBLIGATORIA (MARCO CEFR):\nDebes limitar el vocabulario, las estructuras gramaticales y la complejidad del texto ESTRICTAMENTE a las pautas del siguiente marco de referencia para el Nivel ${data.input_nivel} (usa únicamente francés correcto; ignora los ejemplos de errores de estudiantes que la guía muestra como referencia):\n<marco_referencia>\n${data.level_context}\n</marco_referencia>\n` : ''}
 REGLA ESTRICTA DE CORRESPONDENCIA: El 'Texto en Francés' y la 'Traducción al Español' deben tener EXACTAMENTE EL MISMO NÚMERO DE PÁRRAFOS (por ejemplo, si el texto en francés tiene 4 párrafos, la traducción debe tener exactamente 4 párrafos correspondientes en el mismo orden exacto). Separa cada párrafo estrictamente con un SALTO DE LÍNEA DOBLE.
 REGLA ESTRICTA DE LENGUAJE: NO utilices abreviaciones informales de la lengua oral (como "t'es", "y a" escrito como "y'a", "chu", etc.) ni jerga callejera pesada. El texto debe estar escrito en francés quebequés estándar y gramaticalmente correcto.
 Estructura la respuesta de la siguiente forma:

@@ -6,7 +6,11 @@ import {
   onAuthChange, 
   saveLessonToCloud, 
   deleteLessonFromCloud, 
-  subscribeToCloudLessons 
+  subscribeToCloudLessons,
+  saveDictionaryWordToCloud,
+  deleteDictionaryWordFromCloud,
+  toggleDictionaryFavoriteInCloud,
+  subscribeToCloudDictionary
 } from './js/firebase.js';
 
 let currentModule = modules[0];
@@ -23,6 +27,7 @@ const dom = {
   submitBtn: document.getElementById('submit-btn'),
   apiKeyInput: document.getElementById('api-key'),
   saveBtn: document.getElementById('save-btn'),
+  favoriteBtn: document.getElementById('favorite-btn'),
   mobileMenuBtn: document.getElementById('mobile-menu-btn'),
   closeSidebarBtn: document.getElementById('close-sidebar-btn'),
   sidebar: document.querySelector('.sidebar'),
@@ -35,27 +40,114 @@ const dom = {
   importBtn: document.getElementById('import-btn'),
   importFile: document.getElementById('import-file'),
   copyBtn: document.getElementById('copy-btn'),
+  exportHtmlBtn: document.getElementById('export-html-btn'),
   googleLoginBtn: document.getElementById('google-login-btn'),
   googleLogoutBtn: document.getElementById('google-logout-btn'),
   authLoggedOut: document.getElementById('auth-logged-out'),
   authLoggedIn: document.getElementById('auth-logged-in'),
   userAvatar: document.getElementById('user-avatar'),
   userName: document.getElementById('user-name'),
+  cloudSyncStatus: document.getElementById('cloud-sync-status'),
 };
 
 let currentLessonTitle = '';
+let currentLoadedLessonModule = null;
 let chatHistory = [];
 let currentChatLevel = '';
 let currentChatTopic = '';
+let chatSessionId = 0;
 let currentAudioRate = 0.9;
+let pronunciadorAudioRate = 1.0;
 let currentUser = null;
 let unsubscribeCloudSync = null;
+let unsubscribeDictSync = null;
+let currentDictionaryWord = null;
 
-// Utilidad para escapar HTML en mensajes de error (prevención XSS)
+// Feedback temporal seguro en botones de acción (evita atascarse en check_circle con doble clic)
+function showButtonFeedback(btn, durationMs = 2000) {
+  if (!btn) return;
+  if (!btn.dataset.originalHtml) {
+    btn.dataset.originalHtml = btn.innerHTML;
+  }
+  if (btn.dataset.feedbackTimer) {
+    clearTimeout(Number(btn.dataset.feedbackTimer));
+  }
+  btn.innerHTML = '<span class="material-symbols-outlined">check_circle</span>';
+  const timerId = setTimeout(() => {
+    btn.innerHTML = btn.dataset.originalHtml;
+    delete btn.dataset.feedbackTimer;
+  }, durationMs);
+  btn.dataset.feedbackTimer = String(timerId);
+}
+
+// Utilidad para escapar HTML en mensajes de error y textos dinámicos (prevención XSS)
 function escapeHtml(str) {
   const div = document.createElement('div');
-  div.textContent = str;
+  div.textContent = str == null ? '' : String(str);
   return div.innerHTML;
+}
+
+// Sanitización centralizada de HTML con fallback seguro si DOMPurify no cargó
+function sanitizeHtml(html, extraAttrs = []) {
+  if (typeof DOMPurify !== 'undefined') {
+    return DOMPurify.sanitize(html, { ADD_ATTR: ['class', 'style', 'title', ...extraAttrs] });
+  }
+  const tmp = document.createElement('div');
+  tmp.innerHTML = html;
+  tmp.querySelectorAll('script, iframe, object, embed, link, style').forEach(el => el.remove());
+  tmp.querySelectorAll('*').forEach(el => {
+    [...el.attributes].forEach(attr => {
+      if (/^on/i.test(attr.name) || /^\s*javascript:/i.test(attr.value)) {
+        el.removeAttribute(attr.name);
+      }
+    });
+  });
+  return tmp.innerHTML;
+}
+
+// Registro de IDs ya sincronizados con Firestore por usuario para no resucitar elementos eliminados en otros dispositivos
+function getSyncedIds(storageKey) {
+  try {
+    const raw = localStorage.getItem(storageKey);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return new Set(Array.isArray(parsed) ? parsed : []);
+  } catch {
+    return new Set();
+  }
+}
+
+function setSyncedIds(storageKey, idsSet) {
+  try {
+    localStorage.setItem(storageKey, JSON.stringify([...idsSet]));
+  } catch (e) {
+    console.warn('No se pudo actualizar registro de IDs sincronizados:', e);
+  }
+}
+
+// Limpia puntuación al inicio y al final de una palabra francesa sin destruir apóstrofes ni guiones internos
+function cleanFrenchWord(rawWord) {
+  return String(rawWord || '')
+    .replace(/^[.,/#!$%^&*;:{}=_`~()?"'«»„“”’‘—–\-¡¿\[\]]+|[.,/#!$%^&*;:{}=_`~()?"'«»„“”’‘—–\-¡¿\[\]]+$/g, '')
+    .trim();
+}
+
+// Utilidad para extraer y parsear JSON de forma robusta ignorando markdown codeblocks o texto adicional
+function cleanAndParseJSON(str) {
+  if (typeof str !== 'string') return str;
+  let clean = str.trim();
+  
+  // Remover bloques de código markdown si los hay
+  if (clean.startsWith('```')) {
+    clean = clean.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '');
+  }
+
+  const firstBrace = clean.indexOf('{');
+  const lastBrace = clean.lastIndexOf('}');
+  if (firstBrace !== -1 && lastBrace !== -1 && lastBrace >= firstBrace) {
+    clean = clean.substring(firstBrace, lastBrace + 1);
+  }
+
+  return JSON.parse(clean);
 }
 
 function setInputPanelCollapsed(collapsed, summary = '') {
@@ -105,7 +197,14 @@ function setupAuth() {
       try {
         await loginWithGoogle();
       } catch (e) {
-        alert("Error al iniciar sesión con Google: " + e.message);
+        if (e.code === 'auth/unauthorized-domain' || (e.message && e.message.includes('unauthorized-domain'))) {
+          const currentHost = window.location.hostname || 'tu dominio/IP actual';
+          alert(`Dominio no autorizado en Firebase.\n\nEl dominio actual ("${currentHost}") debe agregarse en Firebase Console:\n\n1. Ve a Firebase Console (https://console.firebase.google.com/project/profrance-497a2/authentication/settings)\n2. Pestaña "Configuración" > "Dominios autorizados".\n3. Haz clic en "Agregar dominio" y escribe: ${currentHost}\n4. Guarda y vuelve a intentar.`);
+        } else if (e.code === 'auth/popup-closed-by-user') {
+          console.log("Ventana de inicio de sesión cerrada por el usuario.");
+        } else {
+          alert("Error al iniciar sesión con Google: " + e.message);
+        }
       }
     });
   }
@@ -128,22 +227,106 @@ function setupAuth() {
       if (dom.userAvatar) dom.userAvatar.src = user.photoURL || 'logo.png';
       if (dom.userName) dom.userName.textContent = user.displayName || user.email || 'Usuario';
 
-      // Sincronizar en tiempo real las lecciones de la nube
+      if (dom.cloudSyncStatus) {
+        dom.cloudSyncStatus.classList.add('syncing');
+        dom.cloudSyncStatus.innerHTML = `
+          <span class="material-symbols-outlined sync-icon">sync</span>
+          <span class="sync-text">Sincronizando...</span>
+        `;
+      }
+
+      // 1. Sincronizar en tiempo real las lecciones de la nube (sin resucitar borrados)
       if (unsubscribeCloudSync) unsubscribeCloudSync();
+      let isInitialLessonsSync = true;
+      const lessonsSyncedKey = `syncedLessonIds_${user.uid}`;
       unsubscribeCloudSync = subscribeToCloudLessons(user.uid, (cloudLessons) => {
         if (cloudLessons && Array.isArray(cloudLessons)) {
-          localStorage.setItem('savedLessons', JSON.stringify(cloudLessons));
+          let finalLessons = [...cloudLessons];
+
+          if (isInitialLessonsSync) {
+            isInitialLessonsSync = false;
+            const previouslySynced = getSyncedIds(lessonsSyncedKey);
+            const localLessons = getSavedLessons();
+
+            // Subir solo lecciones locales realmente nuevas (no eliminadas en otro dispositivo)
+            localLessons.forEach(local => {
+              const existsInCloud = cloudLessons.some(c => c.id === local.id || c.content === local.content);
+              if (!existsInCloud && !previouslySynced.has(local.id)) {
+                finalLessons.push(local);
+                saveLessonToCloud(user.uid, local).catch(console.error);
+              }
+            });
+          }
+
+          localStorage.setItem('savedLessons', JSON.stringify(finalLessons));
+          setSyncedIds(lessonsSyncedKey, new Set(finalLessons.map(l => l.id)));
+
           if (currentModule && currentModule.id === 'saved_lessons') {
             renderSavedLessonsView();
           }
         }
       });
+
+      // 2. Sincronizar en tiempo real el vocabulario del diccionario (sin resucitar borrados)
+      if (unsubscribeDictSync) unsubscribeDictSync();
+      let isInitialDictSync = true;
+      const dictSyncedKey = `syncedDictIds_${user.uid}`;
+      unsubscribeDictSync = subscribeToCloudDictionary(user.uid, (cloudWords) => {
+        if (cloudWords && Array.isArray(cloudWords)) {
+          let finalWords = [...cloudWords];
+
+          if (isInitialDictSync) {
+            isInitialDictSync = false;
+            const previouslySynced = getSyncedIds(dictSyncedKey);
+            const localWords = getSavedDictionaryWords();
+
+            // Subir solo palabras locales realmente nuevas (no eliminadas en otro dispositivo)
+            localWords.forEach(localW => {
+              const existsInCloud = cloudWords.some(c => c.id === localW.id);
+              if (!existsInCloud && !previouslySynced.has(localW.id)) {
+                finalWords.push(localW);
+                saveDictionaryWordToCloud(user.uid, localW).catch(console.error);
+              }
+            });
+          }
+
+          setSavedDictionaryWords(finalWords);
+          setSyncedIds(dictSyncedKey, new Set(finalWords.map(w => w.id)));
+
+          if (currentModule && currentModule.id === 'diccionario') {
+            renderDictionaryHistorySection(dom.dynamicInputs);
+          }
+          if (currentDictionaryWord) {
+            const updated = finalWords.find(w => w.id === currentDictionaryWord.id);
+            if (updated) {
+              currentDictionaryWord = updated;
+              updateFavoriteBtnUI();
+            } else {
+              currentDictionaryWord = null;
+              updateFavoriteBtnUI();
+            }
+          }
+        }
+
+        if (dom.cloudSyncStatus) {
+          dom.cloudSyncStatus.classList.remove('syncing');
+          dom.cloudSyncStatus.innerHTML = `
+            <span class="material-symbols-outlined sync-icon">cloud_done</span>
+            <span class="sync-text">Sincronizado con la nube</span>
+          `;
+        }
+      });
+
     } else {
       if (dom.authLoggedOut) dom.authLoggedOut.classList.remove('hidden');
       if (dom.authLoggedIn) dom.authLoggedIn.classList.add('hidden');
       if (unsubscribeCloudSync) {
         unsubscribeCloudSync();
         unsubscribeCloudSync = null;
+      }
+      if (unsubscribeDictSync) {
+        unsubscribeDictSync();
+        unsubscribeDictSync = null;
       }
     }
   });
@@ -181,17 +364,22 @@ function selectModule(id) {
   }
   dom.desc.textContent = currentModule.description;
 
-  // Render Inputs
-  renderInputs(currentModule.inputs);
-  
   // Reset output
   dom.outputContent.innerHTML = '<p class="placeholder-text">La respuesta aparecerá aquí...</p>';
   dom.saveBtn.classList.add('hidden');
   dom.copyBtn.classList.add('hidden');
+  if (dom.exportHtmlBtn) dom.exportHtmlBtn.classList.add('hidden');
+  if (dom.favoriteBtn) dom.favoriteBtn.classList.add('hidden');
+  currentDictionaryWord = null;
+  currentLoadedLessonModule = null;
   setInputPanelCollapsed(false);
   if (dom.inputPanelToggle) dom.inputPanelToggle.classList.add('hidden');
   currentResponseText = '';
   chatHistory = [];
+  chatSessionId++;
+
+  // Render Inputs
+  renderInputs(currentModule.inputs);
   
   if(window.innerWidth <= 768) {
       dom.sidebar.classList.remove('open');
@@ -247,7 +435,7 @@ function renderInputs(inputs) {
         el.placeholder = input.placeholder || '';
         el.addEventListener('input', function() {
           this.style.height = 'auto';
-          this.style.height = this.scrollHeight + 'px';
+          this.style.height = Math.min(this.scrollHeight, 260) + 'px';
         });
       } else {
         el = document.createElement('input');
@@ -327,6 +515,11 @@ function renderInputs(inputs) {
     
     dom.dynamicInputs.appendChild(group);
   });
+
+  // Si estamos en el módulo Diccionario, añadir sección de historial de búsquedas sincronizadas
+  if (currentModule.id === 'diccionario') {
+    renderDictionaryHistorySection(dom.dynamicInputs);
+  }
 }
 
 function setupEvents() {
@@ -370,26 +563,35 @@ function setupEvents() {
         chatHistory = [];
         currentChatLevel = data.input_nivel;
         currentChatTopic = data.input_tema;
+        const sessionAtStart = ++chatSessionId;
         
         try {
             setLoading(true);
             const prompt = currentModule.generatePrompt(data);
             const greeting = await generateContent(apiKey, prompt);
+            if (sessionAtStart !== chatSessionId || currentModule.id !== 'chat') return;
             
             chatHistory.push({ role: 'AI', text: greeting });
             renderChatInterface(apiKey);
         } catch (error) {
+            if (sessionAtStart !== chatSessionId) return;
             dom.outputContent.innerHTML = `<div class="error-message">Error: ${escapeHtml(error.message)}</div>`;
         } finally {
-            setLoading(false);
+            if (sessionAtStart === chatSessionId) {
+                setLoading(false);
+            }
         }
         return;
     }
     
     const prompt = currentModule.generatePrompt(data);
+    currentLoadedLessonModule = null;
     
     // Auto-generar título basado en el input más relevante del módulo
-    let rawTitle = data.input_tema || data.input_lista || data.input_regla || data.input_estudio || data.input_texto || currentModule.title;
+    const verboTitle = data.input_verbo
+      ? `${data.input_verbo}${data.input_tiempo ? ` — ${data.input_tiempo}` : ''}`
+      : '';
+    let rawTitle = verboTitle || data.input_palabra || data.input_tema || data.input_lista || data.input_frases || data.input_regla || data.input_estudio || data.input_texto || currentModule.title;
     if (rawTitle.length > 35 && rawTitle !== currentModule.title) {
         currentLessonTitle = rawTitle.substring(0, 35) + '...';
     } else {
@@ -409,9 +611,19 @@ function setupEvents() {
   
   // Save Lesson
   dom.saveBtn.addEventListener('click', saveCurrentLesson);
+
+  // Favorite Button
+  if (dom.favoriteBtn) {
+    dom.favoriteBtn.addEventListener('click', toggleCurrentFavorite);
+  }
   
   // Copy to clipboard
   dom.copyBtn.addEventListener('click', copyToClipboard);
+
+  // Export to interactive HTML
+  if (dom.exportHtmlBtn) {
+    dom.exportHtmlBtn.addEventListener('click', exportToInteractiveHTML);
+  }
 
   // Export / Import
   dom.exportBtn.addEventListener('click', exportLessons);
@@ -455,17 +667,16 @@ async function executePrompt(apiKey, prompt) {
     // Check if marked is loaded globally
     if (currentModule.id === 'diccionario') {
       try {
-        const firstBrace = responseText.indexOf('{');
-        const lastBrace = responseText.lastIndexOf('}');
-        if (firstBrace === -1 || lastBrace === -1) {
-            throw new Error("No se encontró JSON en la respuesta.");
-        }
-        const jsonString = responseText.substring(firstBrace, lastBrace + 1);
-        const data = JSON.parse(jsonString);
+        const data = cleanAndParseJSON(responseText);
+        currentResponseText = JSON.stringify(data, null, 2);
+
+        // Guardar automáticamente la palabra en el diccionario local y en la nube
+        currentDictionaryWord = saveDictionaryWord(data);
+        updateFavoriteBtnUI();
+        renderDictionaryHistorySection(dom.dynamicInputs);
+
         const rawHtml = processFrenchText(renderDiccionarioHTML(data));
-        dom.outputContent.innerHTML = typeof DOMPurify !== 'undefined'
-          ? DOMPurify.sanitize(rawHtml, { ADD_ATTR: ['class', 'style', 'title'] })
-          : rawHtml;
+        dom.outputContent.innerHTML = sanitizeHtml(rawHtml);
       } catch (e) {
         dom.outputContent.innerHTML = `<div class="error-message">Error parseando respuesta: ${escapeHtml(e.message)}</div>`;
       }
@@ -474,17 +685,16 @@ async function executePrompt(apiKey, prompt) {
         dom.outputContent.innerHTML = renderLecturaLayout(responseText, currentModule.id);
       } else {
         const html = processFrenchText(marked.parse(preprocessMarkdown(responseText)));
-        dom.outputContent.innerHTML = typeof DOMPurify !== 'undefined'
-          ? DOMPurify.sanitize(html, { ADD_ATTR: ['class', 'style', 'title'] })
-          : html;
+        dom.outputContent.innerHTML = sanitizeHtml(html);
       }
     } else {
-      dom.outputContent.innerHTML = `<pre style="white-space: pre-wrap;">${responseText}</pre>`;
+      dom.outputContent.innerHTML = `<pre style="white-space: pre-wrap;">${escapeHtml(responseText)}</pre>`;
     }
 
     // Activar botones
     dom.saveBtn.classList.remove('hidden');
     dom.copyBtn.classList.remove('hidden');
+    if (dom.exportHtmlBtn) dom.exportHtmlBtn.classList.remove('hidden');
 
     // Contraer automáticamente la tarjeta de entrada para maximizar el espacio vertical
     const inputEl = dom.dynamicInputs.querySelector('textarea, input[type="text"]');
@@ -492,29 +702,32 @@ async function executePrompt(apiKey, prompt) {
     setInputPanelCollapsed(true, userText);
 
   } catch (error) {
-    let errorMsg = error.message;
-    
+    const errorMsg = error?.message || 'Error desconocido';
+    let modelsInfoHtml = '';
+
     // Si el error es de modelo no encontrado, intentamos listar los modelos disponibles para ayudar al usuario
     if (errorMsg.includes("is not found") || errorMsg.includes("not supported")) {
         try {
-            const listUrl = `https://generativelanguage.googleapis.com/v1beta/models?key=${apiKey}`;
+            const listUrl = `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(apiKey)}`;
             const listRes = await fetch(listUrl);
             const listData = await listRes.json();
-            
+
             if (listData.models) {
                 const availableModels = listData.models
                   .filter(m => m.supportedGenerationMethods && m.supportedGenerationMethods.includes('generateContent'))
                   .map(m => m.name.replace('models/', ''))
                   .join(', ');
-                
-                errorMsg += `<br><br><strong>Modelos disponibles para tu API Key:</strong><br>${availableModels}`;
+
+                if (availableModels) {
+                    modelsInfoHtml = `<br><br><strong>Modelos disponibles para tu API Key:</strong><br>${escapeHtml(availableModels)}`;
+                }
             }
         } catch(e) {
             console.error("Error fetching models:", e);
         }
     }
-    
-    dom.outputContent.innerHTML = `<div style="color: var(--error-text);"><strong>Error:</strong> ${escapeHtml(errorMsg)}</div>`;
+
+    dom.outputContent.innerHTML = `<div style="color: var(--error-text);"><strong>Error:</strong> ${escapeHtml(errorMsg)}${modelsInfoHtml}</div>`;
   } finally {
     setLoading(false);
   }
@@ -532,9 +745,236 @@ function setLoading(isLoading) {
   }
 }
 
+// ==========================================
+// GESTIÓN DEL DICCIONARIO Y HISTORIAL
+// ==========================================
+
+function getSavedDictionaryWords() {
+  try {
+    const saved = localStorage.getItem('savedDictionaryWords');
+    const parsed = saved ? JSON.parse(saved) : [];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch (e) {
+    console.error("Error leyendo savedDictionaryWords de localStorage:", e);
+    return [];
+  }
+}
+
+function setSavedDictionaryWords(words) {
+  localStorage.setItem('savedDictionaryWords', JSON.stringify(words));
+}
+
+function saveDictionaryWord(dictData, isFavorite = false) {
+  if (!dictData) return null;
+  let parsed = dictData;
+  if (typeof dictData === 'string') {
+    try {
+      parsed = cleanAndParseJSON(dictData);
+    } catch (e) {
+      console.error("No se pudo parsear dictData string:", e);
+      return null;
+    }
+  }
+
+  const rawWord = typeof parsed?.entrada_original === 'string' && parsed.entrada_original.trim()
+    ? parsed.entrada_original
+    : (typeof parsed?.palabra_raiz === 'string' ? parsed.palabra_raiz : '');
+  const word = rawWord.toLowerCase().trim();
+  if (!word) return null;
+
+  const id = word.replace(/[^a-z0-9àâäéèêëîïôöùûüçñ_-]/gi, '_');
+  const words = getSavedDictionaryWords();
+  const existingIdx = words.findIndex(w => w.id === id || (w.entrada_original && String(w.entrada_original).toLowerCase() === word));
+
+  const wordItem = {
+    id: id,
+    entrada_original: rawWord.trim(),
+    palabra_raiz: (typeof parsed?.palabra_raiz === 'string' && parsed.palabra_raiz.trim()) ? parsed.palabra_raiz.trim() : word,
+    data: parsed,
+    isFavorite: existingIdx >= 0 ? Boolean(words[existingIdx].isFavorite) : Boolean(isFavorite),
+    updatedAt: new Date().toISOString()
+  };
+
+  if (existingIdx >= 0) {
+    words[existingIdx] = wordItem;
+  } else {
+    words.unshift(wordItem);
+  }
+
+  setSavedDictionaryWords(words);
+
+  if (currentUser) {
+    const dictSyncedKey = `syncedDictIds_${currentUser.uid}`;
+    const synced = getSyncedIds(dictSyncedKey);
+    synced.add(wordItem.id);
+    setSyncedIds(dictSyncedKey, synced);
+    saveDictionaryWordToCloud(currentUser.uid, wordItem).catch(e => {
+      console.error("Error guardando palabra en Firestore:", e);
+    });
+  }
+
+  return wordItem;
+}
+
+function deleteDictionaryWord(wordId) {
+  let words = getSavedDictionaryWords();
+  words = words.filter(w => w.id !== wordId);
+  setSavedDictionaryWords(words);
+
+  if (currentUser) {
+    const dictSyncedKey = `syncedDictIds_${currentUser.uid}`;
+    const synced = getSyncedIds(dictSyncedKey);
+    synced.delete(wordId);
+    setSyncedIds(dictSyncedKey, synced);
+    deleteDictionaryWordFromCloud(currentUser.uid, wordId).catch(e => {
+      console.error("Error eliminando palabra de Firestore:", e);
+    });
+  }
+
+  if (currentDictionaryWord && currentDictionaryWord.id === wordId) {
+    currentDictionaryWord = null;
+    updateFavoriteBtnUI();
+  }
+
+  if (currentModule && currentModule.id === 'diccionario') {
+    renderDictionaryHistorySection(dom.dynamicInputs);
+  }
+}
+
+function toggleDictionaryFavorite(wordId, newStatus) {
+  const words = getSavedDictionaryWords();
+  const item = words.find(w => w.id === wordId);
+  if (item) {
+    item.isFavorite = typeof newStatus === 'boolean' ? newStatus : !item.isFavorite;
+    item.updatedAt = new Date().toISOString();
+    setSavedDictionaryWords(words);
+
+    if (currentUser) {
+      toggleDictionaryFavoriteInCloud(currentUser.uid, wordId, item.isFavorite).catch(e => {
+        console.error("Error actualizando favorito en Firestore:", e);
+      });
+    }
+  }
+}
+
+function updateFavoriteBtnUI() {
+  if (!dom.favoriteBtn) return;
+  const canShowFavorite = currentModule && (currentModule.id === 'diccionario' || currentModule.id === 'saved_lessons') && currentDictionaryWord;
+  if (canShowFavorite) {
+    dom.favoriteBtn.classList.remove('hidden');
+    const isFav = Boolean(currentDictionaryWord.isFavorite);
+    dom.favoriteBtn.classList.toggle('active', isFav);
+    dom.favoriteBtn.title = isFav ? "Quitar de favoritos" : "Marcar como favorito";
+    const icon = dom.favoriteBtn.querySelector('.material-symbols-outlined');
+    if (icon) {
+      icon.textContent = isFav ? 'star' : 'star_border';
+    }
+  } else {
+    dom.favoriteBtn.classList.add('hidden');
+  }
+}
+
+function toggleCurrentFavorite() {
+  if (currentDictionaryWord) {
+    const newStatus = !currentDictionaryWord.isFavorite;
+    currentDictionaryWord.isFavorite = newStatus;
+    const words = getSavedDictionaryWords();
+    if (!words.some(w => w.id === currentDictionaryWord.id) && currentDictionaryWord.data) {
+      currentDictionaryWord = saveDictionaryWord(currentDictionaryWord.data, newStatus) || currentDictionaryWord;
+    } else {
+      toggleDictionaryFavorite(currentDictionaryWord.id, newStatus);
+    }
+    updateFavoriteBtnUI();
+    if (currentModule && currentModule.id === 'diccionario') {
+      renderDictionaryHistorySection(dom.dynamicInputs);
+    }
+  }
+}
+
+function renderDictionaryHistorySection(container) {
+  const existing = container.querySelector('.dict-history-container');
+  if (existing) existing.remove();
+
+  const words = getSavedDictionaryWords();
+  if (!words || words.length === 0) return;
+
+  const historyDiv = document.createElement('div');
+  historyDiv.className = 'dict-history-container';
+
+  const headerDiv = document.createElement('div');
+  headerDiv.className = 'dict-history-header';
+  headerDiv.innerHTML = `
+    <span class="dict-history-title">
+      <span class="material-symbols-outlined">history</span> Búsquedas recientes
+    </span>
+  `;
+  historyDiv.appendChild(headerDiv);
+
+  const chipsDiv = document.createElement('div');
+  chipsDiv.className = 'dict-history-chips';
+
+  words.forEach(item => {
+    const chip = document.createElement('div');
+    chip.className = `dict-chip ${item.isFavorite ? 'favorite' : ''}`;
+    chip.title = `Ver detalles de: ${item.entrada_original || item.palabra_raiz}`;
+    
+    chip.innerHTML = `
+      <span class="material-symbols-outlined dict-chip-star">${item.isFavorite ? 'star' : 'bookmark_border'}</span>
+      <span>${escapeHtml(item.entrada_original || item.palabra_raiz)}</span>
+      <span class="material-symbols-outlined dict-chip-delete" title="Eliminar del historial">close</span>
+    `;
+
+    chip.addEventListener('click', (e) => {
+      if (e.target.classList.contains('dict-chip-delete') || e.target.parentElement.classList.contains('dict-chip-delete')) {
+        e.stopPropagation();
+        deleteDictionaryWord(item.id);
+        return;
+      }
+      displaySavedDictionaryWord(item);
+    });
+
+    chipsDiv.appendChild(chip);
+  });
+
+  historyDiv.appendChild(chipsDiv);
+  container.appendChild(historyDiv);
+}
+
+function displaySavedDictionaryWord(item) {
+  currentDictionaryWord = item;
+  currentResponseText = JSON.stringify(item.data, null, 2);
+  currentLessonTitle = item.entrada_original || item.palabra_raiz;
+
+  const inputEl = dom.dynamicInputs.querySelector('#input_palabra');
+  if (inputEl) {
+    inputEl.value = item.entrada_original || item.palabra_raiz;
+    const clearBtn = inputEl.parentElement ? inputEl.parentElement.querySelector('.clear-input-btn') : null;
+    if (clearBtn) clearBtn.classList.remove('hidden');
+  }
+
+  const rawHtml = processFrenchText(renderDiccionarioHTML(item.data));
+  dom.outputContent.innerHTML = sanitizeHtml(rawHtml);
+
+  dom.saveBtn.classList.remove('hidden');
+  dom.copyBtn.classList.remove('hidden');
+  if (dom.exportHtmlBtn) dom.exportHtmlBtn.classList.remove('hidden');
+  updateFavoriteBtnUI();
+  setInputPanelCollapsed(true, item.entrada_original || item.palabra_raiz);
+}
+
+// ==========================================
+// GESTIÓN DE LECCIONES GENERALES
+// ==========================================
+
 function getSavedLessons() {
-    const saved = localStorage.getItem('savedLessons');
-    return saved ? JSON.parse(saved) : [];
+    try {
+        const saved = localStorage.getItem('savedLessons');
+        const parsed = saved ? JSON.parse(saved) : [];
+        return Array.isArray(parsed) ? parsed : [];
+    } catch (e) {
+        console.error("Error leyendo savedLessons de localStorage:", e);
+        return [];
+    }
 }
 
 function saveCurrentLesson() {
@@ -558,15 +998,17 @@ function saveCurrentLesson() {
     localStorage.setItem('savedLessons', JSON.stringify(lessons));
     
     if (currentUser) {
+        const lessonsSyncedKey = `syncedLessonIds_${currentUser.uid}`;
+        const synced = getSyncedIds(lessonsSyncedKey);
+        synced.add(newLesson.id);
+        setSyncedIds(lessonsSyncedKey, synced);
         saveLessonToCloud(currentUser.uid, newLesson).catch(e => console.error("Error guardando en nube:", e));
     }
     
     if(currentModule.id === 'saved_lessons') renderSavedLessonsView();
     
     // Feedback visual en el botón
-    const originalText = dom.saveBtn.innerHTML;
-    dom.saveBtn.innerHTML = '<span class="material-symbols-outlined">check_circle</span>';
-    setTimeout(() => { dom.saveBtn.innerHTML = originalText; }, 2000);
+    showButtonFeedback(dom.saveBtn);
 }
 
 function renderSavedLessonsView(selectedModuleFilter = null) {
@@ -580,10 +1022,10 @@ function renderSavedLessonsView(selectedModuleFilter = null) {
     
     if (!selectedModuleFilter) {
         // --- VISTA DE CARPETAS ---
-        const modulesWithLessons = [...new Set(lessons.map(l => l.module))];
+        const modulesWithLessons = [...new Set(lessons.map(l => l.module || 'General'))];
         
         modulesWithLessons.forEach(modName => {
-            const count = lessons.filter(l => l.module === modName).length;
+            const count = lessons.filter(l => (l.module || 'General') === modName).length;
             
             const folder = document.createElement('div');
             folder.className = 'saved-folder';
@@ -591,7 +1033,7 @@ function renderSavedLessonsView(selectedModuleFilter = null) {
             folder.innerHTML = `
                 <div class="saved-folder-info">
                     <span class="material-symbols-outlined saved-folder-icon">folder</span>
-                    <strong>${modName}</strong>
+                    <strong>${escapeHtml(modName)}</strong>
                 </div>
                 <span class="saved-folder-count">${count} guardadas</span>
             `;
@@ -607,14 +1049,16 @@ function renderSavedLessonsView(selectedModuleFilter = null) {
         backBtn.addEventListener('click', () => renderSavedLessonsView(null));
         dom.dynamicInputs.appendChild(backBtn);
         
-        const filtered = lessons.filter(l => l.module === selectedModuleFilter);
+        const filtered = lessons.filter(l => (l.module || 'General') === selectedModuleFilter);
         
         filtered.forEach(lesson => {
             const card = document.createElement('div');
             card.className = 'saved-card';
             
             const info = document.createElement('div');
-            info.innerHTML = `<strong>${lesson.title}</strong><br><small style="color: var(--text-secondary)">${new Date(parseInt(lesson.id)).toLocaleDateString()}</small>`;
+            const parsedDate = parseInt(lesson.id, 10);
+            const dateLabel = Number.isFinite(parsedDate) ? new Date(parsedDate).toLocaleDateString() : '';
+            info.innerHTML = `<strong>${escapeHtml(lesson.title)}</strong><br><small style="color: var(--text-secondary)">${escapeHtml(dateLabel)}</small>`;
             
             const delBtn = document.createElement('button');
             delBtn.className = 'saved-delete-btn';
@@ -637,8 +1081,34 @@ function renderSavedLessonsView(selectedModuleFilter = null) {
 
 function loadLesson(lesson) {
     currentResponseText = lesson.content;
+    currentLessonTitle = lesson.title || lesson.module || 'Lección guardada';
+    currentLoadedLessonModule = lesson.module || null;
+    currentDictionaryWord = null;
+    updateFavoriteBtnUI();
     
-    if (typeof marked !== 'undefined') {
+    const isDict = lesson.module === 'Diccionario' || lesson.module === 'diccionario' || (lesson.content && lesson.content.trim().startsWith('{') && lesson.content.includes('"palabra_raiz"'));
+
+    if (isDict) {
+      try {
+        const dictData = cleanAndParseJSON(lesson.content);
+        const rawHtml = processFrenchText(renderDiccionarioHTML(dictData));
+        dom.outputContent.innerHTML = sanitizeHtml(rawHtml);
+        
+        const words = getSavedDictionaryWords();
+        const found = words.find(w => w.id === lesson.id || (w.entrada_original && w.entrada_original.toLowerCase() === (dictData.entrada_original || '').toLowerCase()));
+        currentDictionaryWord = found || {
+          id: lesson.id,
+          entrada_original: dictData.entrada_original || dictData.palabra_raiz,
+          palabra_raiz: dictData.palabra_raiz,
+          data: dictData,
+          isFavorite: false
+        };
+        updateFavoriteBtnUI();
+      } catch (e) {
+        console.error("Error al cargar lección de diccionario:", e, lesson.content);
+        dom.outputContent.innerHTML = `<div class="error-message">Error cargando palabra: ${escapeHtml(e.message)}</div>`;
+      }
+    } else if (typeof marked !== 'undefined') {
       if (lesson.module === 'Práctica de Lectura' || lesson.module === 'Práctica de Diálogo' || lesson.module === 'Analizador de Texto') {
         const modType = lesson.module === 'Práctica de Diálogo' ? 'dialogo' : (lesson.module === 'Analizador de Texto' ? 'analizador' : 'lectura');
         dom.outputContent.innerHTML = renderLecturaLayout(lesson.content, modType);
@@ -648,17 +1118,16 @@ function loadLesson(lesson) {
         renderPronunciadorView(cleanText);
         return;
       } else {
-        const html = marked.parse(lesson.content);
-        dom.outputContent.innerHTML = typeof DOMPurify !== 'undefined'
-          ? DOMPurify.sanitize(processFrenchText(html), { ADD_ATTR: ['class', 'style', 'title'] })
-          : processFrenchText(html);
+        const html = marked.parse(preprocessMarkdown(lesson.content));
+        dom.outputContent.innerHTML = sanitizeHtml(processFrenchText(html));
       }
     } else {
-      dom.outputContent.innerHTML = `<pre style="white-space: pre-wrap;">${lesson.content}</pre>`;
+      dom.outputContent.innerHTML = `<pre style="white-space: pre-wrap;">${escapeHtml(lesson.content)}</pre>`;
     }
     
     dom.saveBtn.classList.add('hidden'); // Ya está guardada
     dom.copyBtn.classList.remove('hidden'); // Permitir copiar lecciones cargadas
+    if (dom.exportHtmlBtn) dom.exportHtmlBtn.classList.remove('hidden');
     
     if(window.innerWidth <= 768) {
         dom.sidebar.classList.remove('open');
@@ -672,6 +1141,10 @@ function deleteLesson(id, selectedModuleFilter) {
     localStorage.setItem('savedLessons', JSON.stringify(lessons));
     
     if (currentUser) {
+        const lessonsSyncedKey = `syncedLessonIds_${currentUser.uid}`;
+        const synced = getSyncedIds(lessonsSyncedKey);
+        synced.delete(id);
+        setSyncedIds(lessonsSyncedKey, synced);
         deleteLessonFromCloud(currentUser.uid, id).catch(e => console.error("Error al eliminar de la nube:", e));
     }
     
@@ -682,8 +1155,9 @@ async function copyToClipboard() {
     if (!currentResponseText) return;
     
     let textToCopy = currentResponseText;
+    const isTraductor = (currentModule && currentModule.id === 'traductor') || currentLoadedLessonModule === 'Traductor';
     
-    if (currentModule && currentModule.id === 'traductor') {
+    if (isTraductor) {
         const parts = currentResponseText.split('###');
         const traduccionPart = parts.find(p => p.toLowerCase().includes('traducción') || p.toLowerCase().includes('traduccion'));
         if (traduccionPart) {
@@ -697,12 +1171,432 @@ async function copyToClipboard() {
 
     try {
         await navigator.clipboard.writeText(textToCopy);
-        const originalText = dom.copyBtn.innerHTML;
-        dom.copyBtn.innerHTML = '<span class="material-symbols-outlined">check_circle</span>';
-        setTimeout(() => { dom.copyBtn.innerHTML = originalText; }, 2000);
+        showButtonFeedback(dom.copyBtn);
     } catch(err) {
         alert("No se pudo copiar: " + err);
     }
+}
+
+// --- EXPORTAR A HTML INTERACTIVO CON AUDIO (UNIVERSAL PARA TODAS LAS SECCIONES) ---
+function exportDirectHTML(lessonTitle, moduleTitle, contentHtml, triggerBtn = null) {
+    const exportDate = new Date().toLocaleDateString('es-ES', { year: 'numeric', month: 'long', day: 'numeric' });
+    const safeContentHtml = sanitizeHtml(contentHtml, ['type']).replace(/<\/script/gi, '<\\/script');
+
+    const fullHtml = `<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>${escapeHtml(lessonTitle)} - Profesor de Francés IA</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200" />
+  <style>
+    :root {
+      --md-sys-color-primary: #65558F;
+      --md-sys-color-on-primary: #FFFFFF;
+      --md-sys-color-primary-container: #EADDFF;
+      --md-sys-color-on-primary-container: #21005E;
+      --md-sys-color-background: #FEF7FF;
+      --md-sys-color-surface: #FFFFFF;
+      --md-sys-color-surface-container-low: #F7F2FA;
+      --md-sys-color-surface-container: #F3EDF7;
+      --md-sys-color-surface-container-high: #ECE6F0;
+      --md-sys-color-outline-variant: #CAC4D0;
+      --text-primary: #1D1B20;
+      --text-secondary: #49454F;
+      --font-family: 'Outfit', system-ui, -apple-system, sans-serif;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: var(--font-family);
+      background-color: var(--md-sys-color-background);
+      color: var(--text-primary);
+      line-height: 1.6;
+      padding: 1.5rem;
+      min-height: 100vh;
+    }
+    .container {
+      max-width: 900px;
+      margin: 0 auto;
+      background: var(--md-sys-color-surface);
+      border-radius: 24px;
+      padding: 2.5rem;
+      box-shadow: 0 4px 20px rgba(0,0,0,0.06);
+      border: 1px solid var(--md-sys-color-outline-variant);
+    }
+    .header {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      border-bottom: 2px solid var(--md-sys-color-surface-container);
+      padding-bottom: 1.25rem;
+      margin-bottom: 1.75rem;
+      gap: 1rem;
+    }
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.4rem;
+      background: var(--md-sys-color-primary-container);
+      color: var(--md-sys-color-on-primary-container);
+      padding: 0.35rem 0.85rem;
+      border-radius: 9999px;
+      font-weight: 600;
+      font-size: 0.85rem;
+    }
+    .title-area h1 {
+      font-size: 1.85rem;
+      color: var(--text-primary);
+      margin-top: 0.4rem;
+    }
+    .meta-date {
+      font-size: 0.85rem;
+      color: var(--text-secondary);
+    }
+    .speed-controls {
+      display: flex;
+      align-items: center;
+      gap: 0.4rem;
+      background: var(--md-sys-color-surface-container);
+      padding: 0.35rem 0.6rem;
+      border-radius: 9999px;
+    }
+    .speed-label {
+      font-size: 0.85rem;
+      font-weight: 600;
+      color: var(--text-secondary);
+      display: inline-flex;
+      align-items: center;
+      gap: 0.2rem;
+      margin-right: 0.2rem;
+    }
+    .btn-speed {
+      background: transparent;
+      border: none;
+      border-radius: 50%;
+      width: 32px;
+      height: 32px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      color: var(--text-secondary);
+      font-size: 0.85rem;
+      font-family: inherit;
+      transition: all 0.2s;
+    }
+    .btn-speed:hover { background: rgba(0,0,0,0.06); color: var(--text-primary); }
+    .btn-speed.active {
+      background: var(--md-sys-color-primary);
+      color: #fff;
+      font-weight: 600;
+    }
+    .instruction-banner {
+      background: var(--md-sys-color-surface-container);
+      border-radius: 12px;
+      padding: 0.75rem 1rem;
+      font-size: 0.88rem;
+      color: var(--text-secondary);
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+      margin-bottom: 1.5rem;
+    }
+    .fr-word {
+      cursor: pointer;
+      transition: all 0.2s ease;
+      font-weight: 500;
+      color: #1D1B20;
+      background-color: #fef08a;
+      padding: 0.1rem 0.35rem;
+      border-radius: 6px;
+      display: inline-block;
+    }
+    .fr-word:hover { background-color: #fde68a; transform: scale(1.04); }
+    .fr-word.glosario-highlight { background-color: #e0e7ff; color: #3730a3; }
+    .fr-sentence-play {
+      cursor: pointer;
+      font-size: 1.15rem;
+      color: var(--text-secondary);
+      margin-left: 0.4rem;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      vertical-align: middle;
+      transition: transform 0.15s, color 0.15s;
+    }
+    .fr-sentence-play:hover { color: var(--md-sys-color-primary); transform: scale(1.2); }
+    .quebec-note-title { color: #b45309; font-weight: 700; }
+    .hidden { display: none !important; }
+    .btn-toggle-trad {
+      background: var(--md-sys-color-surface-container);
+      border: 1px solid var(--md-sys-color-outline-variant);
+      padding: 0.35rem 0.75rem;
+      border-radius: 20px;
+      cursor: pointer;
+      font-family: inherit;
+      font-size: 0.85rem;
+      color: var(--text-secondary);
+      display: inline-flex;
+      align-items: center;
+      gap: 0.3rem;
+      margin-top: 0.5rem;
+    }
+    .btn-toggle-trad:hover { background: var(--md-sys-color-surface-container-high); color: var(--text-primary); }
+    .material-symbols-outlined {
+      font-family: 'Material Symbols Outlined';
+      font-weight: normal;
+      font-size: 20px;
+      vertical-align: middle;
+      display: inline-block;
+    }
+    /* Markdown typography */
+    .markdown-body h1, .markdown-body h2, .markdown-body h3, .markdown-body h4 {
+      color: var(--text-primary);
+      margin-top: 1.4rem;
+      margin-bottom: 0.6rem;
+      font-weight: 700;
+    }
+    .markdown-body h3 {
+      font-size: 1.25rem;
+      display: flex;
+      align-items: center;
+      gap: 0.4rem;
+      color: var(--md-sys-color-primary);
+      border-bottom: 1px solid var(--md-sys-color-surface-container-high);
+      padding-bottom: 0.4rem;
+    }
+    .markdown-body p { margin-bottom: 1rem; font-size: 1.05rem; }
+    .markdown-body ul, .markdown-body ol { margin-left: 1.5rem; margin-bottom: 1rem; }
+    .markdown-body li { margin-bottom: 0.5rem; font-size: 1.02rem; }
+    .markdown-body strong { color: var(--text-primary); font-weight: 600; }
+    .markdown-body blockquote {
+      border-left: 4px solid var(--md-sys-color-primary);
+      padding: 0.6rem 1rem;
+      background: var(--md-sys-color-surface-container);
+      border-radius: 0 12px 12px 0;
+      margin: 1rem 0;
+    }
+    .markdown-body table {
+      width: 100%;
+      border-collapse: collapse;
+      margin: 1.2rem 0;
+      border-radius: 12px;
+      overflow: hidden;
+    }
+    .markdown-body th, .markdown-body td {
+      border: 1px solid var(--md-sys-color-outline-variant);
+      padding: 0.75rem 1rem;
+      text-align: left;
+    }
+    .markdown-body th {
+      background: var(--md-sys-color-surface-container-high);
+      font-weight: 600;
+    }
+    /* Estilos diccionario */
+    .diccionario-result { margin-top: 0.5rem; }
+    .diccionario-header { border-bottom: 1px solid var(--md-sys-color-outline-variant); padding-bottom: 1rem; margin-bottom: 1.25rem; }
+    .diccionario-header h2 { font-size: 2rem; color: var(--text-primary); }
+    .dic-section { background: var(--md-sys-color-surface-container-low); border: 1px solid var(--md-sys-color-outline-variant); border-radius: 16px; padding: 1.25rem; margin-bottom: 1rem; }
+    .dic-section-title { font-weight: 700; color: var(--md-sys-color-primary); margin-bottom: 0.6rem; display: flex; align-items: center; gap: 0.4rem; }
+    /* Lectura y flashcards */
+    .lectura-container { display: flex; flex-direction: column; gap: 1.5rem; }
+    .lectura-paragraph-group { background: var(--md-sys-color-surface-container); padding: 1.25rem; border-radius: 16px; border: 1px solid var(--md-sys-color-outline-variant); }
+    .lectura-fr-p { font-size: 1.15rem; line-height: 1.8; margin-bottom: 0.75rem; }
+    .lectura-es-p { font-size: 1rem; color: var(--text-secondary); background: rgba(0,0,0,0.03); padding: 0.75rem; border-radius: 8px; margin-top: 0.5rem; }
+    .flashcard { perspective: 1000px; margin: 1rem 0; }
+    .flashcard-container { perspective: 1000px; width: 100%; max-width: 460px; height: 260px; margin: 1.5rem auto; }
+    .flashcard-container.flashcard-phrase-container { max-width: 520px; height: 250px; }
+    .flashcard-inner { position: relative; width: 100%; height: 100%; min-height: 180px; text-align: center; transition: transform 0.6s; transform-style: preserve-3d; cursor: pointer; }
+    .flashcard.flipped .flashcard-inner, .flashcard-container.flipped .flashcard-inner { transform: rotateY(180deg); }
+    .flashcard-front, .flashcard-back { position: absolute; width: 100%; height: 100%; backface-visibility: hidden; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 1.5rem; border-radius: 16px; border: 1px solid var(--md-sys-color-outline-variant); background: var(--md-sys-color-surface-container); text-align: center; }
+    .flashcard-back { transform: rotateY(180deg); background: var(--md-sys-color-primary-container); color: var(--md-sys-color-on-primary-container); }
+    .flashcard-word { font-size: 2.2rem; font-weight: 700; margin-bottom: 0.5rem; color: var(--text-primary); }
+    .flashcard-phrase-es { font-size: 1.4rem; font-weight: 600; margin-bottom: 0.5rem; color: var(--text-primary); line-height: 1.45; word-break: break-word; }
+    .flashcard-phrase { font-size: 1.45rem; font-weight: 700; margin-bottom: 0.5rem; color: var(--text-primary); line-height: 1.45; word-break: break-word; }
+    .flashcard-pronunciation { font-size: 1.05rem; color: var(--text-secondary); font-style: italic; margin-bottom: 0.4rem; line-height: 1.3; }
+    .flashcard-context { font-size: 0.85rem; color: var(--md-sys-color-primary); font-weight: 600; margin-bottom: 0.4rem; }
+    .flashcard-translation { font-size: 1.5rem; font-weight: 600; margin-bottom: 0.75rem; color: var(--text-primary); line-height: 1.35; }
+    .flashcard-notes { font-size: 0.95rem; color: var(--text-secondary); line-height: 1.35; }
+    .flashcard-example { font-size: 1.05rem; color: var(--text-secondary); line-height: 1.4; }
+    .flashcard-hint { margin-top: auto; font-size: 0.85rem; color: var(--text-secondary); opacity: 0.6; }
+    /* Chat bubbles */
+    .chat-container { display: flex; flex-direction: column; gap: 1rem; margin-top: 0.5rem; }
+    .chat-messages { display: flex; flex-direction: column; gap: 1rem; }
+    .chat-bubble { max-width: 80%; padding: 1rem 1.25rem; border-radius: 18px; font-size: 1.05rem; line-height: 1.6; word-wrap: break-word; }
+    .chat-bubble.user { align-self: flex-end; background: var(--md-sys-color-primary); color: #fff; border-bottom-right-radius: 4px; margin-left: auto; }
+    .chat-bubble.ai { align-self: flex-start; background: var(--md-sys-color-surface-container); border: 1px solid var(--md-sys-color-outline-variant); border-bottom-left-radius: 4px; color: var(--text-primary); }
+    @media (max-width: 600px) {
+      body { padding: 0.75rem; }
+      .container { padding: 1.25rem; border-radius: 16px; }
+      .header { flex-direction: column; align-items: flex-start; }
+      .chat-bubble { max-width: 92%; }
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div class="header">
+      <div class="title-area">
+        <span class="badge"><span class="material-symbols-outlined" style="font-size:16px;">school</span> ${escapeHtml(moduleTitle)}</span>
+        <h1>${escapeHtml(lessonTitle)}</h1>
+        <div class="meta-date">Generado el ${exportDate} • Profesor de Francés IA</div>
+      </div>
+      <div class="speed-controls" title="Velocidad del audio">
+        <span class="speed-label"><span class="material-symbols-outlined">volume_up</span> Audio:</span>
+        <button type="button" class="btn-speed" data-rate="0.7" title="Lento (0.7x)">0.7x</button>
+        <button type="button" class="btn-speed active" data-rate="0.9" title="Normal (0.9x)">0.9x</button>
+        <button type="button" class="btn-speed" data-rate="1.1" title="Rápido (1.1x)">1.1x</button>
+      </div>
+    </div>
+    
+    <div class="instruction-banner">
+      <span class="material-symbols-outlined" style="color:var(--md-sys-color-primary);">touch_app</span>
+      <span><strong>Audio interactivo:</strong> Haz clic sobre cualquier palabra resaltada en amarillo o sobre los altavoces para escuchar la pronunciación.</span>
+    </div>
+
+    <div class="markdown-body">
+      ${safeContentHtml}
+    </div>
+  </div>
+
+  <script>
+    let currentAudioRate = 0.9;
+
+    ${cleanFrenchWord.toString()}
+
+    function speakText(text) {
+      if (!window.speechSynthesis) return;
+      window.speechSynthesis.cancel();
+      const utterance = new SpeechSynthesisUtterance(text);
+      
+      const playVoice = () => {
+        const voices = window.speechSynthesis.getVoices();
+        const frVoices = voices.filter(v => v.lang.startsWith('fr'));
+        if (frVoices.length > 0) {
+          let bestVoice = frVoices.find(v => v.name.includes('Natural') || v.name.includes('Online') || v.name.includes('Google') || v.name.includes('Premium'));
+          if (!bestVoice) bestVoice = frVoices.find(v => v.lang.startsWith('fr-CA'));
+          if (!bestVoice) bestVoice = frVoices[0];
+          utterance.voice = bestVoice;
+          utterance.lang = bestVoice.lang;
+        } else {
+          utterance.lang = 'fr-CA';
+        }
+        utterance.rate = currentAudioRate;
+        window.speechSynthesis.speak(utterance);
+      };
+
+      if (window.speechSynthesis.getVoices().length === 0) {
+        window.speechSynthesis.onvoiceschanged = () => {
+          playVoice();
+          window.speechSynthesis.onvoiceschanged = null;
+        };
+      } else {
+        playVoice();
+      }
+    }
+
+    document.querySelectorAll('.btn-speed').forEach(btn => {
+      btn.addEventListener('click', (e) => {
+        document.querySelectorAll('.btn-speed').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        currentAudioRate = parseFloat(btn.dataset.rate) || 0.9;
+      });
+    });
+
+    document.addEventListener('click', (e) => {
+      if (e.target.classList.contains('fr-word')) {
+        const word = cleanFrenchWord(e.target.textContent);
+        if (word) speakText(word);
+        e.stopPropagation();
+        return;
+      }
+      if (e.target.classList.contains('fr-sentence-play')) {
+        const parent = e.target.closest('.fr-click');
+        if (parent) {
+          const clone = parent.cloneNode(true);
+          const playIcon = clone.querySelector('.fr-sentence-play');
+          if (playIcon) playIcon.remove();
+          speakText(clone.innerText.trim());
+        }
+        e.stopPropagation();
+        return;
+      }
+      if (e.target.classList.contains('fr-click')) {
+        speakText(e.target.innerText.trim());
+        e.stopPropagation();
+        return;
+      }
+      const toggleBtn = e.target.closest('.btn-toggle-trad');
+      if (toggleBtn) {
+        const esDiv = toggleBtn.nextElementSibling;
+        if (esDiv && esDiv.classList.contains('lectura-es-p')) {
+          esDiv.classList.toggle('hidden');
+          const isHidden = esDiv.classList.contains('hidden');
+          toggleBtn.innerHTML = isHidden
+            ? '<span class="material-symbols-outlined">visibility</span> Ver traducción'
+            : '<span class="material-symbols-outlined">visibility_off</span> Ocultar traducción';
+        }
+        e.stopPropagation();
+        return;
+      }
+      const cardInner = e.target.closest('.flashcard-inner');
+      if (cardInner) {
+        cardInner.parentElement.classList.toggle('flipped');
+      }
+    });
+  </script>
+</body>
+</html>`;
+
+    const blob = new Blob([fullHtml], { type: 'text/html;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const downloadAnchor = document.createElement('a');
+    downloadAnchor.href = url;
+    
+    const rawCleanTitle = (lessonTitle || 'leccion')
+        .toLowerCase()
+        .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+        .replace(/[^a-z0-9]+/g, '_')
+        .replace(/^_+|_+$/g, '')
+        .substring(0, 40);
+
+    downloadAnchor.download = `${rawCleanTitle || 'leccion'}_${new Date().toISOString().slice(0, 10)}.html`;
+    downloadAnchor.click();
+    URL.revokeObjectURL(url);
+
+    // Feedback visual
+    const btn = triggerBtn || dom.exportHtmlBtn;
+    showButtonFeedback(btn);
+}
+
+function exportToInteractiveHTML() {
+    let contentHtml = '';
+    const moduleTitle = (currentModule && currentModule.id === 'saved_lessons' && currentLoadedLessonModule)
+        ? currentLoadedLessonModule
+        : (currentModule ? currentModule.title : 'Lección de Francés');
+    let lessonTitle = currentLessonTitle || moduleTitle;
+
+    if (currentModule && currentModule.id === 'chat') {
+        const box = document.getElementById('chat-messages-box');
+        if (!box || chatHistory.length === 0) {
+            alert("Aún no hay mensajes en la conversación para exportar.");
+            return;
+        }
+        contentHtml = `<div class="chat-container"><div class="chat-messages">${box.innerHTML}</div></div>`;
+        lessonTitle = `Chat - ${currentChatTopic || 'Conversación'}`;
+    } else {
+        if (!dom.outputContent || !dom.outputContent.innerHTML || dom.outputContent.querySelector('.placeholder-text')) {
+            alert("No hay contenido disponible para exportar.");
+            return;
+        }
+        contentHtml = dom.outputContent.innerHTML;
+    }
+
+    exportDirectHTML(lessonTitle, moduleTitle, contentHtml, dom.exportHtmlBtn);
 }
 
 // --- EXPORT / IMPORT LOGIC ---
@@ -733,8 +1627,17 @@ function importLessons(e) {
             const imported = JSON.parse(evt.target.result);
             if (!Array.isArray(imported)) throw new Error("El archivo no contiene un listado válido.");
             
-            // Validar estructura básica
-            if (imported.length > 0 && (!imported[0].id || !imported[0].title || !imported[0].content)) {
+            // Validar y normalizar cada lección del archivo
+            const validImported = imported
+                .filter(item => item && typeof item === 'object' && typeof item.title === 'string' && typeof item.content === 'string' && item.content.trim())
+                .map((item, idx) => ({
+                    id: (typeof item.id === 'string' && item.id.trim()) ? item.id.trim() : `${Date.now()}_${idx}`,
+                    title: item.title.trim() || 'Lección importada',
+                    content: item.content,
+                    module: (typeof item.module === 'string' && item.module.trim()) ? item.module.trim() : 'General'
+                }));
+
+            if (imported.length > 0 && validImported.length === 0) {
                 throw new Error("El formato de las lecciones no es compatible.");
             }
             
@@ -742,16 +1645,32 @@ function importLessons(e) {
             
             // Evitar duplicados basados en ID o contenido
             const merged = [...existing];
-            imported.forEach(imp => {
-                if(!existing.some(ext => ext.content === imp.content)) {
+            const newlyAdded = [];
+            validImported.forEach(imp => {
+                if (!merged.some(ext => ext.id === imp.id || ext.content === imp.content)) {
                     merged.push(imp);
+                    newlyAdded.push(imp);
                 }
             });
             
             localStorage.setItem('savedLessons', JSON.stringify(merged));
-            alert(`¡Importación exitosa! Se añadieron ${merged.length - existing.length} lecciones nuevas.`);
+
+            // Sincronizar las lecciones importadas con Firebase si el usuario inició sesión
+            if (currentUser && newlyAdded.length > 0) {
+                const lessonsSyncedKey = `syncedLessonIds_${currentUser.uid}`;
+                const synced = getSyncedIds(lessonsSyncedKey);
+                newlyAdded.forEach(lesson => {
+                    synced.add(lesson.id);
+                    saveLessonToCloud(currentUser.uid, lesson).catch(err => {
+                        console.error("Error subiendo lección importada a Firestore:", err);
+                    });
+                });
+                setSyncedIds(lessonsSyncedKey, synced);
+            }
+
+            alert(`¡Importación exitosa! Se añadieron ${newlyAdded.length} lecciones nuevas.`);
             
-            if(currentModule.id === 'saved_lessons') {
+            if (currentModule && currentModule.id === 'saved_lessons') {
                 renderSavedLessonsView();
             }
         } catch(err) {
@@ -767,8 +1686,8 @@ function importLessons(e) {
 dom.outputContent.addEventListener('click', (e) => {
   // 1. Clic en palabra individual
   if (e.target.classList.contains('fr-word')) {
-    const word = e.target.innerText.replace(/[.,\/#!$%\^&\*;:{}=\-_`~()?"']/g,"").trim();
-    speakText(word);
+    const word = cleanFrenchWord(e.target.textContent);
+    if (word) speakText(word);
     e.stopPropagation();
     return;
   }
@@ -821,6 +1740,13 @@ dom.outputContent.addEventListener('click', (e) => {
 function renderChatInterface(apiKey) {
     dom.saveBtn.classList.add('hidden'); // Desactivar botón guardar mientras chatea
     dom.copyBtn.classList.add('hidden');
+    if (dom.exportHtmlBtn) {
+        if (chatHistory.length > 0) {
+            dom.exportHtmlBtn.classList.remove('hidden');
+        } else {
+            dom.exportHtmlBtn.classList.add('hidden');
+        }
+    }
     
     dom.outputContent.innerHTML = `
       <div class="chat-container">
@@ -842,9 +1768,9 @@ function renderChatInterface(apiKey) {
         bubble.className = `chat-bubble ${msg.role.toLowerCase()}`;
         
         if (msg.role === 'AI') {
-            bubble.innerHTML = processFrenchText(marked.parse(preprocessMarkdown(msg.text)));
+            bubble.innerHTML = sanitizeHtml(processFrenchText(marked.parse(preprocessMarkdown(msg.text))));
         } else {
-            bubble.innerText = msg.text;
+            bubble.textContent = msg.text;
         }
         box.appendChild(bubble);
     });
@@ -864,9 +1790,12 @@ function renderChatInterface(apiKey) {
 async function sendChatMessage(apiKey) {
     const input = document.getElementById('chat-user-input');
     const btn = document.getElementById('chat-send-btn');
+    if (!input || !btn) return;
     const text = input.value.trim();
     if(!text) return;
     
+    const sessionAtSend = chatSessionId;
+
     // Deshabilitar inputs
     input.disabled = true;
     btn.disabled = true;
@@ -878,7 +1807,7 @@ async function sendChatMessage(apiKey) {
     const box = document.getElementById('chat-messages-box');
     const bubble = document.createElement('div');
     bubble.className = 'chat-bubble user';
-    bubble.innerText = text;
+    bubble.textContent = text;
     box.appendChild(bubble);
     box.scrollTop = box.scrollHeight;
     
@@ -904,31 +1833,48 @@ Por favor responde a mi último mensaje en francés de Quebec continuando el di�
 
     try {
         const responseText = await generateContent(apiKey, prompt);
+        // Si el usuario cambió de módulo o reinició el chat mientras esperaba, descartar
+        if (sessionAtSend !== chatSessionId || currentModule?.id !== 'chat') return;
+
         chatHistory.push({ role: 'AI', text: responseText });
         
-        const bubble = document.createElement('div');
-        bubble.className = 'chat-bubble ai';
-        bubble.innerHTML = processFrenchText(marked.parse(preprocessMarkdown(responseText)));
-        box.appendChild(bubble);
+        const aiBubble = document.createElement('div');
+        aiBubble.className = 'chat-bubble ai';
+        aiBubble.innerHTML = sanitizeHtml(processFrenchText(marked.parse(preprocessMarkdown(responseText))));
+        box.appendChild(aiBubble);
         box.scrollTop = box.scrollHeight;
         
+        if (dom.exportHtmlBtn) dom.exportHtmlBtn.classList.remove('hidden');
     } catch(error) {
+        if (sessionAtSend !== chatSessionId || currentModule?.id !== 'chat') return;
+        // Revertir el mensaje del usuario del historial si la petición falló
+        if (chatHistory.length > 0 && chatHistory[chatHistory.length - 1].role === 'User') {
+            chatHistory.pop();
+        }
         const errBubble = document.createElement('div');
         errBubble.className = 'chat-bubble ai';
-        errBubble.style.color = 'var(--error)';
+        errBubble.style.color = 'var(--error-text)';
+        errBubble.style.backgroundColor = 'var(--error)';
         errBubble.textContent = "Error al enviar mensaje: " + error.message;
         box.appendChild(errBubble);
+        box.scrollTop = box.scrollHeight;
     } finally {
-        input.disabled = false;
-        btn.disabled = false;
-        input.focus();
+        if (sessionAtSend === chatSessionId && document.body.contains(input)) {
+            input.disabled = false;
+            btn.disabled = false;
+            input.focus();
+        }
     }
 }
 
 // --- HELPER AUDIO & PARSER FUNCTIONS ---
-function speakText(text) {
+function speakText(text, customRate = null) {
+    if (!window.speechSynthesis || !text) return;
     window.speechSynthesis.cancel();
     const utterance = new SpeechSynthesisUtterance(text);
+    const rate = typeof customRate === 'number'
+        ? customRate
+        : (typeof currentAudioRate !== 'undefined' ? currentAudioRate : 0.9);
     
     const playVoice = () => {
         const voices = window.speechSynthesis.getVoices();
@@ -940,11 +1886,12 @@ function speakText(text) {
             if (!bestVoice) bestVoice = frVoices[0];
             
             utterance.voice = bestVoice;
+            utterance.lang = bestVoice.lang;
         } else {
             utterance.lang = 'fr-CA'; 
         }
         
-        utterance.rate = typeof currentAudioRate !== 'undefined' ? currentAudioRate : 0.9;
+        utterance.rate = rate;
         window.speechSynthesis.speak(utterance);
     };
 
@@ -965,8 +1912,11 @@ function preprocessMarkdown(text) {
 }
 
 function processFrenchText(html) {
-    html = html.replace(/(\*|_){1,2}\s*(?:🇨🇦|CA|ca)?\s*Nota (?:para|en|de|sobre) Quebec\s*(?:🇨🇦|CA|ca)?:?\s*(\*|_){1,2}\s*/gi, '<strong class="quebec-note-title">Nota en Quebec: </strong> ');
-    html = html.replace(/(?:🇨🇦|CA|ca)?\s*Nota (?:para|en|de|sobre) Quebec\s*(?:🇨🇦|CA|ca)?:?\s*/gi, '<strong class="quebec-note-title">Nota en Quebec: </strong> ');
+    // Normalizar "Nota en Quebec" en una sola pasada sin anidar <strong>
+    html = html.replace(
+        /(?:<(?:strong|b|em|i)\b[^>]*>\s*)*(?:\*|_){0,2}\s*(?:🇨🇦|CA|ca)?\s*Nota (?:para|en|de|sobre) Quebec\s*(?:🇨🇦|CA|ca)?:?\s*(?:\*|_){0,2}(?:\s*<\/(?:strong|b|em|i)>)*\s*:?\s*/gi,
+        '<strong class="quebec-note-title">Nota en Quebec: </strong> '
+    );
     
     const tempDiv = document.createElement('div');
     tempDiv.innerHTML = html;
@@ -975,10 +1925,11 @@ function processFrenchText(html) {
     clickElements.forEach(el => {
         if (el.querySelector('.fr-word')) return; // Ya procesado
         
-        const rawText = el.innerText.trim();
+        const rawText = (el.textContent || '').trim();
+        if (!rawText) return;
         const words = rawText.split(/\s+/);
         
-        const newContent = words.map(w => `<span class="fr-word">${w}</span>`).join(' ');
+        const newContent = words.map(w => `<span class="fr-word">${escapeHtml(w)}</span>`).join(' ');
         
         el.innerHTML = `${newContent} <span class="material-symbols-outlined fr-sentence-play" title="Reproducir frase completa">volume_up</span>`;
     });
@@ -987,29 +1938,51 @@ function processFrenchText(html) {
 }
 
 function renderDiccionarioHTML(data) {
+    if (!data || typeof data !== 'object') {
+        return `<div class="error-message">Respuesta de diccionario inválida.</div>`;
+    }
+
     let html = `<div class="diccionario-result">`;
     
-    let originalWord = (data.entrada_original || data.palabra_raiz).toLowerCase();
-    let rootWord = data.palabra_raiz.toLowerCase();
+    const rawOriginal = typeof data.entrada_original === 'string' && data.entrada_original.trim()
+        ? data.entrada_original.trim()
+        : (typeof data.palabra_raiz === 'string' ? data.palabra_raiz.trim() : '');
+    const rawRoot = typeof data.palabra_raiz === 'string' && data.palabra_raiz.trim()
+        ? data.palabra_raiz.trim()
+        : rawOriginal;
+
+    const originalWord = rawOriginal.toLowerCase();
+    const rootWord = rawRoot.toLowerCase();
+    const fonetica = typeof data.fonetica_simplificada === 'string' ? data.fonetica_simplificada.trim() : '';
 
     // Cabecera
     html += `<div class="diccionario-header" style="margin-bottom: 20px; border-bottom: 1px solid var(--border-color); padding-bottom: 15px;">
         <h2 style="margin: 0; color: var(--text-primary); font-size: 2.2rem; display: flex; align-items: center; gap: 0.5rem;">
-            <span class="fr-click">${originalWord}</span>
+            <span class="fr-click">${escapeHtml(originalWord)}</span>
         </h2>
-        <div style="font-size: 1.1rem; color: var(--text-secondary); margin-top: 5px; margin-bottom: 12px;">
-            [${data.fonetica_simplificada}]
-        </div>
+        ${fonetica ? `<div style="font-size: 1.1rem; color: var(--text-secondary); margin-top: 5px; margin-bottom: 12px;">
+            [${escapeHtml(fonetica)}]
+        </div>` : ''}
         
         <div style="font-size: 0.95rem; color: var(--text-secondary); display: flex; flex-direction: column; gap: 8px; margin-top: 15px;">
-            <div><strong>Forma base:</strong> <span class="fr-click" style="font-weight: bold; color: var(--text-primary);">${rootWord}</span></div>`;
+            ${rootWord ? `<div><strong>Forma base:</strong> <span class="fr-click" style="font-weight: bold; color: var(--text-primary);">${escapeHtml(rootWord)}</span></div>` : ''}`;
             
-    if (data.verbo_relacionado && data.verbo_relacionado.toLowerCase() !== rootWord && data.verbo_relacionado.toLowerCase() !== originalWord) {
-        html += `<div><strong>Verbo raíz:</strong> <span class="fr-click" style="font-weight: bold; color: var(--text-primary);">${data.verbo_relacionado.toLowerCase()}</span></div>`;
+    if (typeof data.verbo_relacionado === 'string' && data.verbo_relacionado.trim()) {
+        const verboRel = data.verbo_relacionado.trim().toLowerCase();
+        if (verboRel !== 'n/a' && verboRel !== rootWord && verboRel !== originalWord) {
+            html += `<div><strong>Verbo raíz:</strong> <span class="fr-click" style="font-weight: bold; color: var(--text-primary);">${escapeHtml(verboRel)}</span></div>`;
+        }
     }
             
-    if (data.genero_y_numero && data.genero_y_numero.toLowerCase() !== 'n/a') {
-        html += `<div><strong>Género:</strong> ${data.genero_y_numero}</div>`;
+    if (typeof data.genero_y_numero === 'string' && data.genero_y_numero.trim() && data.genero_y_numero.trim().toLowerCase() !== 'n/a') {
+        html += `<div><strong>Género:</strong> ${escapeHtml(data.genero_y_numero.trim())}</div>`;
+    }
+
+    if (typeof data.notas_gramaticales?.conjugacion_o_forma_original === 'string') {
+        const formaInfo = data.notas_gramaticales.conjugacion_o_forma_original.trim();
+        if (formaInfo && formaInfo.toLowerCase() !== 'n/a') {
+            html += `<div><strong>Forma analizada:</strong> ${escapeHtml(formaInfo)}</div>`;
+        }
     }
 
     // Sinónimos (soporta array, objeto o string)
@@ -1018,16 +1991,16 @@ function renderDiccionarioHTML(data) {
         let sinItems = '';
         if (Array.isArray(sinonimosData)) {
             sinItems = sinonimosData
-                .filter(s => s && ((s.frances && s.frances.toLowerCase() !== 'n/a') || (typeof s === 'string' && s.toLowerCase() !== 'n/a')))
+                .filter(s => s && ((typeof s.frances === 'string' && s.frances.trim() && s.frances.trim().toLowerCase() !== 'n/a') || (typeof s === 'string' && s.trim() && s.trim().toLowerCase() !== 'n/a')))
                 .slice(0, 2)
                 .map(s => typeof s === 'string' 
-                    ? `<span class="fr-click" style="font-weight: bold; color: var(--text-primary);">${s}</span>`
-                    : `<span class="fr-click" style="font-weight: bold; color: var(--text-primary);">${s.frances}</span> <span style="color: var(--text-secondary); font-size: 0.9em;">(${s.espanol || ''})</span>`)
+                    ? `<span class="fr-click" style="font-weight: bold; color: var(--text-primary);">${escapeHtml(s.trim())}</span>`
+                    : `<span class="fr-click" style="font-weight: bold; color: var(--text-primary);">${escapeHtml(s.frances.trim())}</span> ${s.espanol ? `<span style="color: var(--text-secondary); font-size: 0.9em;">(${escapeHtml(s.espanol)})</span>` : ''}`)
                 .join(', ');
-        } else if (typeof sinonimosData === 'object' && sinonimosData.frances && sinonimosData.frances.toLowerCase() !== 'n/a') {
-            sinItems = `<span class="fr-click" style="font-weight: bold; color: var(--text-primary);">${sinonimosData.frances}</span> <span style="color: var(--text-secondary); font-size: 0.9em;">(${sinonimosData.espanol || ''})</span>`;
-        } else if (typeof sinonimosData === 'string' && sinonimosData.trim() && sinonimosData.toLowerCase() !== 'n/a') {
-            sinItems = `<span class="fr-click" style="font-weight: bold; color: var(--text-primary);">${sinonimosData}</span>`;
+        } else if (typeof sinonimosData === 'object' && typeof sinonimosData.frances === 'string' && sinonimosData.frances.trim() && sinonimosData.frances.trim().toLowerCase() !== 'n/a') {
+            sinItems = `<span class="fr-click" style="font-weight: bold; color: var(--text-primary);">${escapeHtml(sinonimosData.frances.trim())}</span> ${sinonimosData.espanol ? `<span style="color: var(--text-secondary); font-size: 0.9em;">(${escapeHtml(sinonimosData.espanol)})</span>` : ''}`;
+        } else if (typeof sinonimosData === 'string' && sinonimosData.trim() && sinonimosData.trim().toLowerCase() !== 'n/a') {
+            sinItems = `<span class="fr-click" style="font-weight: bold; color: var(--text-primary);">${escapeHtml(sinonimosData.trim())}</span>`;
         }
         if (sinItems) {
             html += `<div><strong>Sinónimos:</strong> ${sinItems}</div>`;
@@ -1040,15 +2013,15 @@ function renderDiccionarioHTML(data) {
         let antItems = '';
         if (Array.isArray(antonimoData)) {
             antItems = antonimoData
-                .filter(a => a && ((a.frances && a.frances.toLowerCase() !== 'n/a') || (typeof a === 'string' && a.toLowerCase() !== 'n/a')))
+                .filter(a => a && ((typeof a.frances === 'string' && a.frances.trim() && a.frances.trim().toLowerCase() !== 'n/a') || (typeof a === 'string' && a.trim() && a.trim().toLowerCase() !== 'n/a')))
                 .map(a => typeof a === 'string'
-                    ? `<span class="fr-click" style="font-weight: bold; color: var(--text-primary);">${a}</span>`
-                    : `<span class="fr-click" style="font-weight: bold; color: var(--text-primary);">${a.frances}</span> <span style="color: var(--text-secondary); font-size: 0.9em;">(${a.espanol || ''})</span>`)
+                    ? `<span class="fr-click" style="font-weight: bold; color: var(--text-primary);">${escapeHtml(a.trim())}</span>`
+                    : `<span class="fr-click" style="font-weight: bold; color: var(--text-primary);">${escapeHtml(a.frances.trim())}</span> ${a.espanol ? `<span style="color: var(--text-secondary); font-size: 0.9em;">(${escapeHtml(a.espanol)})</span>` : ''}`)
                 .join(', ');
-        } else if (typeof antonimoData === 'object' && antonimoData.frances && antonimoData.frances.toLowerCase() !== 'n/a') {
-            antItems = `<span class="fr-click" style="font-weight: bold; color: var(--text-primary);">${antonimoData.frances}</span> <span style="color: var(--text-secondary); font-size: 0.9em;">(${antonimoData.espanol || ''})</span>`;
-        } else if (typeof antonimoData === 'string' && antonimoData.trim() && antonimoData.toLowerCase() !== 'n/a') {
-            antItems = `<span class="fr-click" style="font-weight: bold; color: var(--text-primary);">${antonimoData}</span>`;
+        } else if (typeof antonimoData === 'object' && typeof antonimoData.frances === 'string' && antonimoData.frances.trim() && antonimoData.frances.trim().toLowerCase() !== 'n/a') {
+            antItems = `<span class="fr-click" style="font-weight: bold; color: var(--text-primary);">${escapeHtml(antonimoData.frances.trim())}</span> ${antonimoData.espanol ? `<span style="color: var(--text-secondary); font-size: 0.9em;">(${escapeHtml(antonimoData.espanol)})</span>` : ''}`;
+        } else if (typeof antonimoData === 'string' && antonimoData.trim() && antonimoData.trim().toLowerCase() !== 'n/a') {
+            antItems = `<span class="fr-click" style="font-weight: bold; color: var(--text-primary);">${escapeHtml(antonimoData.trim())}</span>`;
         }
         if (antItems) {
             html += `<div><strong>Antónimo:</strong> ${antItems}</div>`;
@@ -1059,12 +2032,13 @@ function renderDiccionarioHTML(data) {
     </div>`;
 
     // Traducciones
-    if (data.traducciones && data.traducciones.length > 0) {
+    if (Array.isArray(data.traducciones) && data.traducciones.length > 0) {
         html += `<h3><span class="material-symbols-outlined" style="vertical-align: middle;">translate</span> Traducciones</h3><ul style="list-style-type: none; padding-left: 0;">`;
         data.traducciones.forEach((trad, idx) => {
+            if (!trad) return;
             html += `<li style="margin-bottom: 15px; padding: 5px 0;">
-                <strong style="font-size: 1.2rem; color: var(--text-primary);">${idx + 1}. ${trad.significado}</strong>
-                ${trad.ejemplo_frances ? `<div style="margin-top: 8px; padding-left: 10px; border-left: 2px solid var(--border-color); font-size: 1rem;"><span class="fr-click">${trad.ejemplo_frances}</span><br><span style="color: var(--text-secondary); font-size: 0.9em;">${trad.ejemplo_espanol}</span></div>` : ''}
+                <strong style="font-size: 1.2rem; color: var(--text-primary);">${idx + 1}. ${escapeHtml(trad.significado || '')}</strong>
+                ${trad.ejemplo_frances ? `<div style="margin-top: 8px; padding-left: 10px; border-left: 2px solid var(--border-color); font-size: 1rem;"><span class="fr-click">${escapeHtml(trad.ejemplo_frances)}</span>${trad.ejemplo_espanol ? `<br><span style="color: var(--text-secondary); font-size: 0.9em;">${escapeHtml(trad.ejemplo_espanol)}</span>` : ''}</div>` : ''}
             </li>`;
         });
         html += `</ul>`;
@@ -1076,28 +2050,28 @@ function renderDiccionarioHTML(data) {
             <ul style="list-style-type: none; padding-left: 0;">`;
         const preps = Array.isArray(data.notas_gramaticales.preposiciones) ? data.notas_gramaticales.preposiciones : [ { frances: data.notas_gramaticales.preposiciones, espanol: "" } ];
         preps.forEach(prep => {
-            if (typeof prep === 'string') {
-                html += `<li style="margin-bottom: 15px; padding: 5px 0;"><span class="fr-click">${prep}</span></li>`;
-            } else if (prep.frances) {
+            if (typeof prep === 'string' && prep.trim()) {
+                html += `<li style="margin-bottom: 15px; padding: 5px 0;"><span class="fr-click">${escapeHtml(prep)}</span></li>`;
+            } else if (prep && prep.frances) {
                 html += `<li style="margin-bottom: 15px; padding: 5px 0;">
-                    <div><strong class="fr-click" style="font-size: 1.1rem; color: var(--text-primary);">${prep.frances}</strong> ${prep.espanol ? `<span style="color: var(--text-secondary); font-size: 0.9em;">(${prep.espanol})</span>` : ''}</div>
-                    ${prep.ejemplo_frances ? `<div style="margin-top: 8px; padding-left: 10px; border-left: 2px solid var(--border-color); font-size: 1rem;"><span class="fr-click">${prep.ejemplo_frances}</span><br><span style="color: var(--text-secondary); font-size: 0.9em;">${prep.ejemplo_espanol}</span></div>` : ''}
+                    <div><strong class="fr-click" style="font-size: 1.1rem; color: var(--text-primary);">${escapeHtml(prep.frances)}</strong> ${prep.espanol ? `<span style="color: var(--text-secondary); font-size: 0.9em;">(${escapeHtml(prep.espanol)})</span>` : ''}</div>
+                    ${prep.ejemplo_frances ? `<div style="margin-top: 8px; padding-left: 10px; border-left: 2px solid var(--border-color); font-size: 1rem;"><span class="fr-click">${escapeHtml(prep.ejemplo_frances)}</span>${prep.ejemplo_espanol ? `<br><span style="color: var(--text-secondary); font-size: 0.9em;">${escapeHtml(prep.ejemplo_espanol)}</span>` : ''}</div>` : ''}
                 </li>`;
             }
         });
         html += `</ul>`;
     }
     
-    if (data.colocaciones && data.colocaciones.length > 0) {
+    if (Array.isArray(data.colocaciones) && data.colocaciones.length > 0) {
         html += `<h3><span class="material-symbols-outlined" style="vertical-align: middle;">link</span> Colocaciones</h3>
             <ul style="list-style-type: none; padding-left: 0;">`;
         data.colocaciones.forEach(col => {
-            if (typeof col === 'string') {
-                html += `<li style="margin-bottom: 15px; padding: 5px 0;"><span class="fr-click">${col}</span></li>`;
-            } else if (col.frances) {
+            if (typeof col === 'string' && col.trim()) {
+                html += `<li style="margin-bottom: 15px; padding: 5px 0;"><span class="fr-click">${escapeHtml(col)}</span></li>`;
+            } else if (col && col.frances) {
                 html += `<li style="margin-bottom: 15px; padding: 5px 0;">
-                    <div><strong class="fr-click" style="font-size: 1.1rem; color: var(--text-primary);">${col.frances}</strong> ${col.espanol ? `<span style="color: var(--text-secondary); font-size: 0.9em;">(${col.espanol})</span>` : ''}</div>
-                    ${col.ejemplo_frances ? `<div style="margin-top: 8px; padding-left: 10px; border-left: 2px solid var(--border-color); font-size: 1rem;"><span class="fr-click">${col.ejemplo_frances}</span><br><span style="color: var(--text-secondary); font-size: 0.9em;">${col.ejemplo_espanol}</span></div>` : ''}
+                    <div><strong class="fr-click" style="font-size: 1.1rem; color: var(--text-primary);">${escapeHtml(col.frances)}</strong> ${col.espanol ? `<span style="color: var(--text-secondary); font-size: 0.9em;">(${escapeHtml(col.espanol)})</span>` : ''}</div>
+                    ${col.ejemplo_frances ? `<div style="margin-top: 8px; padding-left: 10px; border-left: 2px solid var(--border-color); font-size: 1rem;"><span class="fr-click">${escapeHtml(col.ejemplo_frances)}</span>${col.ejemplo_espanol ? `<br><span style="color: var(--text-secondary); font-size: 0.9em;">${escapeHtml(col.ejemplo_espanol)}</span>` : ''}</div>` : ''}
                 </li>`;
             }
         });
@@ -1105,20 +2079,20 @@ function renderDiccionarioHTML(data) {
     }
 
     // Diferencias regionales
-    if (data.diferencias_regionales && data.diferencias_regionales.toLowerCase() !== 'uso estándar') {
+    if (typeof data.diferencias_regionales === 'string' && data.diferencias_regionales.trim() && data.diferencias_regionales.trim().toLowerCase() !== 'uso estándar' && data.diferencias_regionales.trim().toLowerCase() !== 'n/a') {
         html += `<h3><span class="material-symbols-outlined" style="vertical-align: middle;">public</span> Diferencias Regionales</h3>
         <div style="margin-bottom: 15px; padding: 5px 0;">
-            <p style="margin: 0; font-size: 1.05rem;">${data.diferencias_regionales}</p>
+            <p style="margin: 0; font-size: 1.05rem;">${escapeHtml(data.diferencias_regionales.trim())}</p>
         </div>`;
     }
 
     // Micro-historia
-    if (data.micro_historia) {
+    if (data.micro_historia && (data.micro_historia.frances || data.micro_historia.espanol)) {
         html += `<h3><span class="material-symbols-outlined" style="vertical-align: middle;">auto_stories</span> Micro-historia</h3>
         <ul style="list-style-type: none; padding-left: 0;">
             <li style="margin-bottom: 15px; padding: 5px 0;">
-                <div style="font-size: 1.05rem; line-height: 1.6;"><span class="fr-click">${data.micro_historia.frances}</span></div>
-                <div style="color: var(--text-secondary); font-size: 0.95em; margin-top: 8px; padding-top: 8px; border-top: 1px dashed var(--border-color);">${data.micro_historia.espanol}</div>
+                ${data.micro_historia.frances ? `<div style="font-size: 1.05rem; line-height: 1.6;"><span class="fr-click">${escapeHtml(data.micro_historia.frances)}</span></div>` : ''}
+                ${data.micro_historia.espanol ? `<div style="color: var(--text-secondary); font-size: 0.95em; margin-top: 8px; padding-top: 8px; border-top: 1px dashed var(--border-color);">${escapeHtml(data.micro_historia.espanol)}</div>` : ''}
             </li>
         </ul>`;
     }
@@ -1137,19 +2111,24 @@ function renderLecturaLayout(text, moduleType = 'lectura') {
     let currentSection = ''; // 'fr', 'es', 'explicacion', 'nivel'
     
     for (let line of lines) {
-        const lowerLine = line.toLowerCase();
-        if (currentSection !== 'nivel' && (lowerLine.includes('nivel detectado') || lowerLine.includes('nivel cefr') || lowerLine.includes('evaluación del nivel') || lowerLine.includes('evaluacion del nivel'))) {
-            currentSection = 'nivel';
-            continue;
-        } else if (currentSection !== 'fr' && (lowerLine.includes('texto en francés') || lowerLine.includes('texto en frances') || lowerLine.includes('diálogo en francés') || lowerLine.includes('dialogo en frances'))) {
-            currentSection = 'fr';
-            continue;
-        } else if (currentSection !== 'es' && (lowerLine.includes('traducción al español') || lowerLine.includes('traduccion al espanol') || (lowerLine.includes('traducción') && !lowerLine.includes('ejemplo')))) {
-            currentSection = 'es';
-            continue;
-        } else if (currentSection !== 'explicacion' && (lowerLine.includes('glosario') || lowerLine.includes('explicación de la lectura') || lowerLine.includes('explicacion de la lectura') || lowerLine.includes('explicación del diálogo') || lowerLine.includes('explicacion del dialogo') || lowerLine.includes('explicación del texto') || lowerLine.includes('explicacion del texto'))) {
-            currentSection = 'explicacion';
-            continue;
+        const trimmedLine = line.trim();
+        const isHeadingLine = /^#{1,4}\s+/.test(trimmedLine) || (/^\*\*[^*]+\*\*:?$/.test(trimmedLine) && trimmedLine.length < 100);
+        const lowerLine = trimmedLine.toLowerCase();
+
+        if (isHeadingLine) {
+            if (currentSection !== 'nivel' && (lowerLine.includes('nivel detectado') || lowerLine.includes('nivel cefr') || lowerLine.includes('evaluación del nivel') || lowerLine.includes('evaluacion del nivel'))) {
+                currentSection = 'nivel';
+                continue;
+            } else if (currentSection !== 'fr' && (lowerLine.includes('texto en francés') || lowerLine.includes('texto en frances') || lowerLine.includes('diálogo en francés') || lowerLine.includes('dialogo en frances'))) {
+                currentSection = 'fr';
+                continue;
+            } else if (currentSection !== 'es' && (lowerLine.includes('traducción al español') || lowerLine.includes('traduccion al espanol') || (lowerLine.includes('traducción') && !lowerLine.includes('ejemplo')))) {
+                currentSection = 'es';
+                continue;
+            } else if (currentSection !== 'explicacion' && (lowerLine.includes('glosario') || lowerLine.includes('explicación de la lectura') || lowerLine.includes('explicacion de la lectura') || lowerLine.includes('explicación del diálogo') || lowerLine.includes('explicacion del dialogo') || lowerLine.includes('explicación del texto') || lowerLine.includes('explicacion del texto'))) {
+                currentSection = 'explicacion';
+                continue;
+            }
         }
         
         if (currentSection === 'nivel') {
@@ -1165,9 +2144,7 @@ function renderLecturaLayout(text, moduleType = 'lectura') {
     
     if (frenchLines.length === 0 && spanishLines.length === 0 && explicacionLines.length === 0 && nivelLines.length === 0) {
         const fallbackHtml = processFrenchText(marked.parse(preprocessMarkdown(text)));
-        return typeof DOMPurify !== 'undefined'
-          ? DOMPurify.sanitize(fallbackHtml, { ADD_ATTR: ['class', 'style', 'title', 'type'] })
-          : fallbackHtml;
+        return sanitizeHtml(fallbackHtml, ['type']);
     }
     
     const frenchMd = frenchLines.join('\n').trim();
@@ -1201,7 +2178,7 @@ function renderLecturaLayout(text, moduleType = 'lectura') {
     ]);
     
     expSpans.forEach(span => {
-        const word = span.innerText.replace(/[.,\/#!$%\^&\*;:{}=\-_`~()?"']/g,"").trim().toLowerCase();
+        const word = cleanFrenchWord(span.textContent).toLowerCase();
         if (word && word.length > 2 && !stopWords.has(word)) {
             expWords.add(word);
         }
@@ -1212,7 +2189,7 @@ function renderLecturaLayout(text, moduleType = 'lectura') {
         tempFr.innerHTML = html;
         const frSpans = tempFr.querySelectorAll('.fr-word');
         frSpans.forEach(span => {
-            const textClean = span.innerText.replace(/[.,\/#!$%\^&\*;:{}=\-_`~()?"']/g,"").trim().toLowerCase();
+            const textClean = cleanFrenchWord(span.textContent).toLowerCase();
             if (expWords.has(textClean)) {
                 span.classList.add('glosario-highlight');
             }
@@ -1220,9 +2197,9 @@ function renderLecturaLayout(text, moduleType = 'lectura') {
         return tempFr.innerHTML;
     };
     
-    // Separar párrafos en francés y español (soportando saltos dobles, saltos simples, <br> o etiquetas span adyacentes)
-    let normFrenchMd = frenchMd.replace(/<br\s*\/?>/gi, '\n\n').replace(/<\/span>\s*(?:\n|<br\s*\/?>|\s)*<span/gi, '</span>\n\n<span');
-    let normSpanishMd = spanishMd.replace(/<br\s*\/?>/gi, '\n\n').replace(/<\/span>\s*(?:\n|<br\s*\/?>|\s)*<span/gi, '</span>\n\n<span');
+    // Separar párrafos en francés y español (soportando saltos dobles, <br> o saltos de línea entre etiquetas span, sin partir spans en la misma línea)
+    let normFrenchMd = frenchMd.replace(/<br\s*\/?>/gi, '\n\n').replace(/<\/span>[ \t]*\n[ \t]*<span/gi, '</span>\n\n<span');
+    let normSpanishMd = spanishMd.replace(/<br\s*\/?>/gi, '\n\n').replace(/<\/span>[ \t]*\n[ \t]*<span/gi, '</span>\n\n<span');
     
     let frParagraphs = normFrenchMd.split(/\n\s*\n/).map(p => p.trim()).filter(Boolean);
     let esParagraphs = normSpanishMd.split(/\n\s*\n/).map(p => p.trim()).filter(Boolean);
@@ -1311,9 +2288,7 @@ function renderLecturaLayout(text, moduleType = 'lectura') {
     </div>
     `;
     
-    return typeof DOMPurify !== 'undefined'
-      ? DOMPurify.sanitize(finalHtml, { ADD_ATTR: ['class', 'style', 'title', 'type'] })
-      : finalHtml;
+    return sanitizeHtml(finalHtml, ['type']);
 }
 
 function renderPronunciadorView(initialText = '') {
@@ -1332,10 +2307,16 @@ function renderPronunciadorView(initialText = '') {
         
         <div style="display: flex; align-items: center; justify-content: center; gap: 0.8rem; flex-wrap: wrap;">
           <span style="font-size: 1rem; font-weight: 600; color: var(--md-sys-color-on-surface-variant); margin-right: 0.2rem;">Velocidad:</span>
-          <button type="button" class="btn-speed-pill ${currentAudioRate === 1.0 || currentAudioRate === 0.9 ? 'active' : ''}" data-rate="1.0">100%</button>
-          <button type="button" class="btn-speed-pill ${currentAudioRate === 0.75 || currentAudioRate === 0.7 ? 'active' : ''}" data-rate="0.75">75%</button>
-          <button type="button" class="btn-speed-pill ${currentAudioRate === 0.5 ? 'active' : ''}" data-rate="0.5">50%</button>
-          <button type="button" class="btn-speed-pill ${currentAudioRate === 0.25 ? 'active' : ''}" data-rate="0.25">25%</button>
+          <button type="button" class="btn-speed-pill ${pronunciadorAudioRate === 1.0 ? 'active' : ''}" data-rate="1.0">100%</button>
+          <button type="button" class="btn-speed-pill ${pronunciadorAudioRate === 0.75 ? 'active' : ''}" data-rate="0.75">75%</button>
+          <button type="button" class="btn-speed-pill ${pronunciadorAudioRate === 0.5 ? 'active' : ''}" data-rate="0.5">50%</button>
+          <button type="button" class="btn-speed-pill ${pronunciadorAudioRate === 0.25 ? 'active' : ''}" data-rate="0.25">25%</button>
+        </div>
+
+        <div style="margin-top: 1.8rem; display: flex; justify-content: center;">
+          <button type="button" id="pronunciador-export-btn" style="padding: 0.6rem 1.4rem; border-radius: 9999px; gap: 0.5rem; background: var(--md-sys-color-surface-container); border: 1px solid var(--md-sys-color-outline-variant); color: var(--text-primary); font-weight: 600; cursor: pointer; display: inline-flex; align-items: center; font-family: var(--font-family); transition: all 0.2s;" title="Exportar como HTML interactivo con audio">
+            <span class="material-symbols-outlined" style="font-size: 1.2rem;">html</span> Exportar a HTML
+          </button>
         </div>
       </div>
     `;
@@ -1343,7 +2324,28 @@ function renderPronunciadorView(initialText = '') {
     const textarea = document.getElementById('pronunciador-simple-text');
     const clearBtn = document.getElementById('pronunciador-clear-btn');
     const circleBtn = document.getElementById('pronunciador-circle-btn');
+    const pronExportBtn = document.getElementById('pronunciador-export-btn');
     const speedPills = document.querySelectorAll('.btn-speed-pill');
+
+    if (pronExportBtn && textarea) {
+        pronExportBtn.addEventListener('click', () => {
+            const text = textarea.value.trim();
+            if (!text) {
+                alert("Por favor escribe o pega un texto en francés antes de exportar.");
+                textarea.focus();
+                return;
+            }
+            
+            const rawHtml = `<div style="font-size: 1.25rem; line-height: 2; padding: 1rem 0;">
+                <p><span class="fr-click">${escapeHtml(text)}</span></p>
+            </div>`;
+            
+            const processed = processFrenchText(rawHtml);
+            const title = text.substring(0, 35) + (text.length > 35 ? '...' : '');
+            
+            exportDirectHTML(title, 'Pronunciador y Fonética', processed, pronExportBtn);
+        });
+    }
 
     if (textarea) {
         if (initialText) {
@@ -1370,7 +2372,7 @@ function renderPronunciadorView(initialText = '') {
                 textarea.value = '';
                 clearBtn.classList.add('hidden');
                 textarea.focus();
-                window.speechSynthesis.cancel();
+                if (window.speechSynthesis) window.speechSynthesis.cancel();
             });
         }
     }
@@ -1399,11 +2401,15 @@ function renderPronunciadorView(initialText = '') {
             const text = textarea.value.trim();
             if (!text) {
                 textarea.focus();
-                textarea.style.borderColor = '#f87171';
-                setTimeout(() => textarea.style.borderColor = '#6366f1', 1000);
+                textarea.style.borderColor = 'var(--md-sys-color-error)';
+                setTimeout(() => {
+                    textarea.style.borderColor = document.activeElement === textarea
+                        ? 'var(--md-sys-color-primary)'
+                        : 'var(--md-sys-color-outline-variant)';
+                }, 1000);
                 return;
             }
-            speakText(text);
+            speakText(text, pronunciadorAudioRate);
         });
     }
 
@@ -1412,9 +2418,9 @@ function renderPronunciadorView(initialText = '') {
             speedPills.forEach(p => p.classList.remove('active'));
             pill.classList.add('active');
             
-            currentAudioRate = parseFloat(pill.dataset.rate) || 1.0;
+            pronunciadorAudioRate = parseFloat(pill.dataset.rate) || 1.0;
             if (textarea && textarea.value.trim()) {
-                speakText(textarea.value.trim());
+                speakText(textarea.value.trim(), pronunciadorAudioRate);
             }
         });
     });

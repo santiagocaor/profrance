@@ -1,0 +1,48 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isOwner(userId) {
+      return request.auth != null && request.auth.uid == userId;
+    }
+
+    function isValidLesson(data) {
+      return data.keys().size() <= 10
+        && data.id is string && data.id.size() > 0 && data.id.size() <= 100
+        && data.title is string && data.title.size() <= 500
+        && data.content is string && data.content.size() <= 200000
+        && data.module is string && data.module.size() <= 150;
+    }
+
+    function isValidDictionaryWord(data) {
+      return data.keys().size() <= 15
+        && data.id is string && data.id.size() > 0 && data.id.size() <= 150
+        && (!('entrada_original' in data) || (data.entrada_original is string && data.entrada_original.size() <= 200))
+        && (!('palabra_raiz' in data) || (data.palabra_raiz is string && data.palabra_raiz.size() <= 200))
+        && (!('isFavorite' in data) || data.isFavorite is bool)
+        && (!('data' in data) || data.data is map);
+    }
+
+    // Lecciones guardadas del usuario
+    match /users/{userId}/saved_lessons/{lessonId} {
+      allow read, delete: if isOwner(userId);
+      allow create, update: if isOwner(userId) && isValidLesson(request.resource.data);
+    }
+
+    // Vocabulario del diccionario del usuario
+    match /users/{userId}/dictionary/{wordId} {
+      allow read, delete: if isOwner(userId);
+      allow create, update: if isOwner(userId) && isValidDictionaryWord(request.resource.data);
+    }
+
+    // Preferencias del usuario
+    match /users/{userId}/settings/{settingId} {
+      allow read, delete: if isOwner(userId);
+      allow create, update: if isOwner(userId) && request.resource.data.keys().size() <= 30;
+    }
+
+    // Denegar cualquier otra colección o documento no autorizado explícitamente
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

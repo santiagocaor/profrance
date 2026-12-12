@@ -15,7 +15,7 @@ ${data.input_texto}
 Debes procesar el texto y estructurar tu respuesta estrictamente de la siguiente forma:
 
 ### <span class="material-symbols-outlined">grade</span> Nivel Detectado
-**Nivel CEFR:** [Indica el nivel: A1 / A2 / B1 / B2 / C1 / C2] — [Añade una breve justificación de 1 o 2 líneas explaining por qué el texto corresponde a este nivel según su sintaxis, gramática y vocabulario]
+**Nivel CEFR:** [Indica el nivel: A1 / A2 / B1 / B2 / C1 / C2] — [Añade una breve justificación de 1 o 2 líneas explicando por qué el texto corresponde a este nivel según su sintaxis, gramática y vocabulario]
 
 ### <span class="material-symbols-outlined">menu_book</span> Texto en Francés y Fragmentación
 [REGLA ESTRICTA DE FRAGMENTACIÓN OBLIGATORIA: Sin importar cómo haya pegado el texto el usuario (incluso si lo pegó como un solo bloque gigante y continuo sin saltos de línea), TIENES LA OBLIGACIÓN ESTRICTA de dividir y segmentar el texto en párrafos cortos (de 2 a 4 frases por párrafo) o en turnos individuales si es un diálogo. NUNCA devuelvas el texto como un solo bloque grande.
