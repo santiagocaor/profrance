@@ -17,7 +17,7 @@ Instrucciones estrictas de formato y contenido:
 1. En la PRIMERA CARA (Front): Escribe ÚNICAMENTE la frase en ESPAÑOL.
 2. En el REVERSO (Back): Escribe la frase traducida al FRANCÉS (francés natural y cotidiano / Quebec) envuelta estrictamente en <span class="fr-click">...</span> para habilitar el audio interactivo.
 3. NO incluyas guías de pronunciación fonética.
-4. NO indiques si es formal o informal, ni notas de registro.
+4. NO indiques si es formal o informal, ni notas de registro, ni notas de Quebec, ni asteriscos (*) dentro de la tarjeta.
 5. NO incluyas explicaciones, introducciones ni ningún texto fuera del HTML.
 
 Por cada frase, devuelve EXACTAMENTE la siguiente estructura HTML:

@@ -7,19 +7,23 @@ export const flashcardsModule = {
     { id: 'input_lista', label: 'Lista de palabras (hasta 20)', type: 'textarea', placeholder: 'Palabra 1, Palabra 2...' }
   ],
   generatePrompt: (data) => `Convierte esta lista de palabras en un mazo de tarjetas 3D: '${data.input_lista}'.
-Regla estricta: No escribas explicaciones ni texto fuera del HTML. Por cada palabra, devuelve EXACTAMENTE la siguiente estructura HTML, reemplazando los corchetes con el contenido correcto en francés de Quebec:
+Reglas estrictas de formato y brevedad:
+1. NO escribas explicaciones, notas de Quebec, comentarios entre paréntesis, asteriscos (*) ni texto fuera del HTML.
+2. En "flashcard-translation": escribe ÚNICAMENTE de 1 a 3 traducciones cortas separadas por comas (máximo 5 palabras en total; ej: "Manta, cobija, portada"). NUNCA escribas párrafos ni notas aquí.
+3. En cada "flashcard-example": escribe una frase corta y cotidiana en francés (máximo 8 palabras) y su traducción directa y breve al español (sin notas adicionales).
+4. Por cada palabra, devuelve EXACTAMENTE la siguiente estructura HTML:
 
 <div class="flashcard-container">
   <div class="flashcard-inner">
     <div class="flashcard-front">
       <div class="flashcard-word"><span class="fr-click">[Palabra en Francés]</span></div>
-      <div class="flashcard-pronunciation">[Pronunciación adaptada al español]</div>
+      <div class="flashcard-pronunciation">[Pronunciación corta adaptada al español]</div>
       <div class="flashcard-hint">Haz clic para voltear</div>
     </div>
     <div class="flashcard-back">
-      <div class="flashcard-translation">[Traducción al Español]</div>
-      <div class="flashcard-example" style="margin-bottom: 0.5rem;"><span class="fr-click">[Ejemplo 1 de uso cotidiano]</span><br><small>[Traducción del ejemplo 1]</small></div>
-      <div class="flashcard-example"><span class="fr-click">[Ejemplo 2 de uso cotidiano]</span><br><small>[Traducción del ejemplo 2]</small></div>
+      <div class="flashcard-translation">[1 a 3 traducciones cortas al Español]</div>
+      <div class="flashcard-example" style="margin-bottom: 0.5rem;"><span class="fr-click">[Ejemplo corto 1 en francés]</span><br><small>[Traducción corta del ejemplo 1]</small></div>
+      <div class="flashcard-example"><span class="fr-click">[Ejemplo corto 2 en francés]</span><br><small>[Traducción corta del ejemplo 2]</small></div>
     </div>
   </div>
 </div>`

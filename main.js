@@ -1427,21 +1427,22 @@ function exportDirectHTML(lessonTitle, moduleTitle, contentHtml, triggerBtn = nu
     .lectura-fr-p { font-size: 1.15rem; line-height: 1.8; margin-bottom: 0.75rem; }
     .lectura-es-p { font-size: 1rem; color: var(--text-secondary); background: rgba(0,0,0,0.03); padding: 0.75rem; border-radius: 8px; margin-top: 0.5rem; }
     .flashcard { perspective: 1000px; margin: 1rem 0; }
-    .flashcard-container { perspective: 1000px; width: 100%; max-width: 460px; height: 260px; margin: 1.5rem auto; }
-    .flashcard-container.flashcard-phrase-container { max-width: 520px; height: 250px; }
+    .flashcard-container { perspective: 1000px; width: 100%; max-width: 520px; height: 300px; margin: 1.5rem auto; }
+    .flashcard-container.flashcard-phrase-container { max-width: 520px; height: 260px; }
     .flashcard-inner { position: relative; width: 100%; height: 100%; min-height: 180px; text-align: center; transition: transform 0.6s; transform-style: preserve-3d; cursor: pointer; }
     .flashcard.flipped .flashcard-inner, .flashcard-container.flipped .flashcard-inner { transform: rotateY(180deg); }
-    .flashcard-front, .flashcard-back { position: absolute; width: 100%; height: 100%; backface-visibility: hidden; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 1.5rem; border-radius: 16px; border: 1px solid var(--md-sys-color-outline-variant); background: var(--md-sys-color-surface-container); text-align: center; }
+    .flashcard-front, .flashcard-back { position: absolute; top: 0; left: 0; width: 100%; height: 100%; backface-visibility: hidden; display: flex; flex-direction: column; align-items: center; justify-content: flex-start; padding: 1.4rem 1.5rem; border-radius: 16px; border: 1px solid var(--md-sys-color-outline-variant); background: var(--md-sys-color-surface-container); text-align: center; overflow-y: auto; overflow-x: hidden; }
+    .flashcard-front::before, .flashcard-front::after, .flashcard-back::before, .flashcard-back::after { content: ""; margin: auto; }
     .flashcard-back { transform: rotateY(180deg); background: var(--md-sys-color-primary-container); color: var(--md-sys-color-on-primary-container); }
-    .flashcard-word { font-size: 2.2rem; font-weight: 700; margin-bottom: 0.5rem; color: var(--text-primary); }
+    .flashcard-word { font-size: 2.1rem; font-weight: 700; margin-bottom: 0.5rem; color: var(--text-primary); word-break: break-word; }
     .flashcard-phrase-es { font-size: 1.4rem; font-weight: 600; margin-bottom: 0.5rem; color: var(--text-primary); line-height: 1.45; word-break: break-word; }
     .flashcard-phrase { font-size: 1.45rem; font-weight: 700; margin-bottom: 0.5rem; color: var(--text-primary); line-height: 1.45; word-break: break-word; }
     .flashcard-pronunciation { font-size: 1.05rem; color: var(--text-secondary); font-style: italic; margin-bottom: 0.4rem; line-height: 1.3; }
     .flashcard-context { font-size: 0.85rem; color: var(--md-sys-color-primary); font-weight: 600; margin-bottom: 0.4rem; }
-    .flashcard-translation { font-size: 1.5rem; font-weight: 600; margin-bottom: 0.75rem; color: var(--text-primary); line-height: 1.35; }
+    .flashcard-translation { font-size: 1.35rem; font-weight: 600; margin-bottom: 0.7rem; color: var(--text-primary); line-height: 1.35; word-break: break-word; }
     .flashcard-notes { font-size: 0.95rem; color: var(--text-secondary); line-height: 1.35; }
-    .flashcard-example { font-size: 1.05rem; color: var(--text-secondary); line-height: 1.4; }
-    .flashcard-hint { margin-top: auto; font-size: 0.85rem; color: var(--text-secondary); opacity: 0.6; }
+    .flashcard-example { font-size: 0.98rem; color: var(--text-secondary); line-height: 1.5; width: 100%; word-break: break-word; }
+    .flashcard-hint { margin-top: 0.85rem; font-size: 0.85rem; color: var(--text-secondary); opacity: 0.6; }
     /* Chat bubbles */
     .chat-container { display: flex; flex-direction: column; gap: 1rem; margin-top: 0.5rem; }
     .chat-messages { display: flex; flex-direction: column; gap: 1rem; }
