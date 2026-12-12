@@ -797,20 +797,18 @@ function saveDictionaryWord(dictData, isFavorite = false) {
     }
   }
 
-  const rawWord = typeof parsed?.entrada_original === 'string' && parsed.entrada_original.trim()
-    ? parsed.entrada_original
-    : (typeof parsed?.palabra_raiz === 'string' ? parsed.palabra_raiz : '');
-  const word = rawWord.toLowerCase().trim();
+  const rawWord = cleanDictText(parsed?.entrada_original) || cleanDictText(parsed?.palabra_raiz);
+  const word = rawWord.toLowerCase();
   if (!word) return null;
 
   const id = word.replace(/[^a-z0-9àâäéèêëîïôöùûüçñ_-]/gi, '_');
   const words = getSavedDictionaryWords();
-  const existingIdx = words.findIndex(w => w.id === id || (w.entrada_original && String(w.entrada_original).toLowerCase() === word));
+  const existingIdx = words.findIndex(w => w.id === id || (w.entrada_original && cleanDictText(w.entrada_original).toLowerCase() === word));
 
   const wordItem = {
     id: id,
-    entrada_original: rawWord.trim(),
-    palabra_raiz: (typeof parsed?.palabra_raiz === 'string' && parsed.palabra_raiz.trim()) ? parsed.palabra_raiz.trim() : word,
+    entrada_original: rawWord,
+    palabra_raiz: cleanDictText(parsed?.palabra_raiz) || word,
     data: parsed,
     isFavorite: existingIdx >= 0 ? Boolean(words[existingIdx].isFavorite) : Boolean(isFavorite),
     updatedAt: new Date().toISOString()
@@ -2028,23 +2026,29 @@ function processFrenchText(html) {
     return tempDiv.innerHTML;
 }
 
+// Elimina etiquetas HTML que el LLM haya incluido por error dentro de strings JSON del diccionario
+function cleanDictText(val) {
+    if (val == null) return '';
+    return String(val)
+        .replace(/<\/?span\b[^>]*>/gi, '')
+        .replace(/<\/?(?:strong|b|em|i)\b[^>]*>/gi, '')
+        .trim();
+}
+
 function renderDiccionarioHTML(data) {
     if (!data || typeof data !== 'object') {
         return `<div class="error-message">Respuesta de diccionario inválida.</div>`;
     }
 
+    const esc = (v) => escapeHtml(cleanDictText(v));
     let html = `<div class="diccionario-result">`;
     
-    const rawOriginal = typeof data.entrada_original === 'string' && data.entrada_original.trim()
-        ? data.entrada_original.trim()
-        : (typeof data.palabra_raiz === 'string' ? data.palabra_raiz.trim() : '');
-    const rawRoot = typeof data.palabra_raiz === 'string' && data.palabra_raiz.trim()
-        ? data.palabra_raiz.trim()
-        : rawOriginal;
+    const rawOriginal = cleanDictText(data.entrada_original) || cleanDictText(data.palabra_raiz);
+    const rawRoot = cleanDictText(data.palabra_raiz) || rawOriginal;
 
     const originalWord = rawOriginal.toLowerCase();
     const rootWord = rawRoot.toLowerCase();
-    const fonetica = typeof data.fonetica_simplificada === 'string' ? data.fonetica_simplificada.trim() : '';
+    const fonetica = cleanDictText(data.fonetica_simplificada);
 
     // Cabecera
     html += `<div class="diccionario-header" style="margin-bottom: 20px; border-bottom: 1px solid var(--border-color); padding-bottom: 15px;">
@@ -2058,22 +2062,22 @@ function renderDiccionarioHTML(data) {
         <div style="font-size: 0.95rem; color: var(--text-secondary); display: flex; flex-direction: column; gap: 8px; margin-top: 15px;">
             ${rootWord ? `<div><strong>Forma base:</strong> <span class="fr-click" style="font-weight: bold; color: var(--text-primary);">${escapeHtml(rootWord)}</span></div>` : ''}`;
             
-    if (typeof data.verbo_relacionado === 'string' && data.verbo_relacionado.trim()) {
-        const verboRel = data.verbo_relacionado.trim().toLowerCase();
+    const verboRelClean = cleanDictText(data.verbo_relacionado);
+    if (verboRelClean) {
+        const verboRel = verboRelClean.toLowerCase();
         if (verboRel !== 'n/a' && verboRel !== rootWord && verboRel !== originalWord) {
             html += `<div><strong>Verbo raíz:</strong> <span class="fr-click" style="font-weight: bold; color: var(--text-primary);">${escapeHtml(verboRel)}</span></div>`;
         }
     }
             
-    if (typeof data.genero_y_numero === 'string' && data.genero_y_numero.trim() && data.genero_y_numero.trim().toLowerCase() !== 'n/a') {
-        html += `<div><strong>Género:</strong> ${escapeHtml(data.genero_y_numero.trim())}</div>`;
+    const generoClean = cleanDictText(data.genero_y_numero);
+    if (generoClean && generoClean.toLowerCase() !== 'n/a') {
+        html += `<div><strong>Género:</strong> ${escapeHtml(generoClean)}</div>`;
     }
 
-    if (typeof data.notas_gramaticales?.conjugacion_o_forma_original === 'string') {
-        const formaInfo = data.notas_gramaticales.conjugacion_o_forma_original.trim();
-        if (formaInfo && formaInfo.toLowerCase() !== 'n/a') {
-            html += `<div><strong>Forma analizada:</strong> ${escapeHtml(formaInfo)}</div>`;
-        }
+    const formaInfo = cleanDictText(data.notas_gramaticales?.conjugacion_o_forma_original);
+    if (formaInfo && formaInfo.toLowerCase() !== 'n/a') {
+        html += `<div><strong>Forma analizada:</strong> ${escapeHtml(formaInfo)}</div>`;
     }
 
     // Sinónimos (soporta array, objeto o string)
@@ -2082,16 +2086,19 @@ function renderDiccionarioHTML(data) {
         let sinItems = '';
         if (Array.isArray(sinonimosData)) {
             sinItems = sinonimosData
-                .filter(s => s && ((typeof s.frances === 'string' && s.frances.trim() && s.frances.trim().toLowerCase() !== 'n/a') || (typeof s === 'string' && s.trim() && s.trim().toLowerCase() !== 'n/a')))
+                .filter(s => {
+                    const fr = typeof s === 'string' ? cleanDictText(s) : cleanDictText(s?.frances);
+                    return fr && fr.toLowerCase() !== 'n/a';
+                })
                 .slice(0, 2)
                 .map(s => typeof s === 'string' 
-                    ? `<span class="fr-click" style="font-weight: bold; color: var(--text-primary);">${escapeHtml(s.trim())}</span>`
-                    : `<span class="fr-click" style="font-weight: bold; color: var(--text-primary);">${escapeHtml(s.frances.trim())}</span> ${s.espanol ? `<span style="color: var(--text-secondary); font-size: 0.9em;">(${escapeHtml(s.espanol)})</span>` : ''}`)
+                    ? `<span class="fr-click" style="font-weight: bold; color: var(--text-primary);">${esc(s)}</span>`
+                    : `<span class="fr-click" style="font-weight: bold; color: var(--text-primary);">${esc(s.frances)}</span> ${cleanDictText(s.espanol) ? `<span style="color: var(--text-secondary); font-size: 0.9em;">(${esc(s.espanol)})</span>` : ''}`)
                 .join(', ');
-        } else if (typeof sinonimosData === 'object' && typeof sinonimosData.frances === 'string' && sinonimosData.frances.trim() && sinonimosData.frances.trim().toLowerCase() !== 'n/a') {
-            sinItems = `<span class="fr-click" style="font-weight: bold; color: var(--text-primary);">${escapeHtml(sinonimosData.frances.trim())}</span> ${sinonimosData.espanol ? `<span style="color: var(--text-secondary); font-size: 0.9em;">(${escapeHtml(sinonimosData.espanol)})</span>` : ''}`;
-        } else if (typeof sinonimosData === 'string' && sinonimosData.trim() && sinonimosData.trim().toLowerCase() !== 'n/a') {
-            sinItems = `<span class="fr-click" style="font-weight: bold; color: var(--text-primary);">${escapeHtml(sinonimosData.trim())}</span>`;
+        } else if (typeof sinonimosData === 'object' && cleanDictText(sinonimosData.frances) && cleanDictText(sinonimosData.frances).toLowerCase() !== 'n/a') {
+            sinItems = `<span class="fr-click" style="font-weight: bold; color: var(--text-primary);">${esc(sinonimosData.frances)}</span> ${cleanDictText(sinonimosData.espanol) ? `<span style="color: var(--text-secondary); font-size: 0.9em;">(${esc(sinonimosData.espanol)})</span>` : ''}`;
+        } else if (typeof sinonimosData === 'string' && cleanDictText(sinonimosData) && cleanDictText(sinonimosData).toLowerCase() !== 'n/a') {
+            sinItems = `<span class="fr-click" style="font-weight: bold; color: var(--text-primary);">${esc(sinonimosData)}</span>`;
         }
         if (sinItems) {
             html += `<div><strong>Sinónimos:</strong> ${sinItems}</div>`;
@@ -2104,15 +2111,18 @@ function renderDiccionarioHTML(data) {
         let antItems = '';
         if (Array.isArray(antonimoData)) {
             antItems = antonimoData
-                .filter(a => a && ((typeof a.frances === 'string' && a.frances.trim() && a.frances.trim().toLowerCase() !== 'n/a') || (typeof a === 'string' && a.trim() && a.trim().toLowerCase() !== 'n/a')))
+                .filter(a => {
+                    const fr = typeof a === 'string' ? cleanDictText(a) : cleanDictText(a?.frances);
+                    return fr && fr.toLowerCase() !== 'n/a';
+                })
                 .map(a => typeof a === 'string'
-                    ? `<span class="fr-click" style="font-weight: bold; color: var(--text-primary);">${escapeHtml(a.trim())}</span>`
-                    : `<span class="fr-click" style="font-weight: bold; color: var(--text-primary);">${escapeHtml(a.frances.trim())}</span> ${a.espanol ? `<span style="color: var(--text-secondary); font-size: 0.9em;">(${escapeHtml(a.espanol)})</span>` : ''}`)
+                    ? `<span class="fr-click" style="font-weight: bold; color: var(--text-primary);">${esc(a)}</span>`
+                    : `<span class="fr-click" style="font-weight: bold; color: var(--text-primary);">${esc(a.frances)}</span> ${cleanDictText(a.espanol) ? `<span style="color: var(--text-secondary); font-size: 0.9em;">(${esc(a.espanol)})</span>` : ''}`)
                 .join(', ');
-        } else if (typeof antonimoData === 'object' && typeof antonimoData.frances === 'string' && antonimoData.frances.trim() && antonimoData.frances.trim().toLowerCase() !== 'n/a') {
-            antItems = `<span class="fr-click" style="font-weight: bold; color: var(--text-primary);">${escapeHtml(antonimoData.frances.trim())}</span> ${antonimoData.espanol ? `<span style="color: var(--text-secondary); font-size: 0.9em;">(${escapeHtml(antonimoData.espanol)})</span>` : ''}`;
-        } else if (typeof antonimoData === 'string' && antonimoData.trim() && antonimoData.trim().toLowerCase() !== 'n/a') {
-            antItems = `<span class="fr-click" style="font-weight: bold; color: var(--text-primary);">${escapeHtml(antonimoData.trim())}</span>`;
+        } else if (typeof antonimoData === 'object' && cleanDictText(antonimoData.frances) && cleanDictText(antonimoData.frances).toLowerCase() !== 'n/a') {
+            antItems = `<span class="fr-click" style="font-weight: bold; color: var(--text-primary);">${esc(antonimoData.frances)}</span> ${cleanDictText(antonimoData.espanol) ? `<span style="color: var(--text-secondary); font-size: 0.9em;">(${esc(antonimoData.espanol)})</span>` : ''}`;
+        } else if (typeof antonimoData === 'string' && cleanDictText(antonimoData) && cleanDictText(antonimoData).toLowerCase() !== 'n/a') {
+            antItems = `<span class="fr-click" style="font-weight: bold; color: var(--text-primary);">${esc(antonimoData)}</span>`;
         }
         if (antItems) {
             html += `<div><strong>Antónimo:</strong> ${antItems}</div>`;
@@ -2127,9 +2137,11 @@ function renderDiccionarioHTML(data) {
         html += `<h3><span class="material-symbols-outlined" style="vertical-align: middle;">translate</span> Traducciones</h3><ul style="list-style-type: none; padding-left: 0;">`;
         data.traducciones.forEach((trad, idx) => {
             if (!trad) return;
+            const ejFr = cleanDictText(trad.ejemplo_frances);
+            const ejEs = cleanDictText(trad.ejemplo_espanol);
             html += `<li style="margin-bottom: 15px; padding: 5px 0;">
-                <strong style="font-size: 1.2rem; color: var(--text-primary);">${idx + 1}. ${escapeHtml(trad.significado || '')}</strong>
-                ${trad.ejemplo_frances ? `<div style="margin-top: 8px; padding-left: 10px; border-left: 2px solid var(--border-color); font-size: 1rem;"><span class="fr-click">${escapeHtml(trad.ejemplo_frances)}</span>${trad.ejemplo_espanol ? `<br><span style="color: var(--text-secondary); font-size: 0.9em;">${escapeHtml(trad.ejemplo_espanol)}</span>` : ''}</div>` : ''}
+                <strong style="font-size: 1.2rem; color: var(--text-primary);">${idx + 1}. ${esc(trad.significado)}</strong>
+                ${ejFr ? `<div style="margin-top: 8px; padding-left: 10px; border-left: 2px solid var(--border-color); font-size: 1rem;"><span class="fr-click">${escapeHtml(ejFr)}</span>${ejEs ? `<br><span style="color: var(--text-secondary); font-size: 0.9em;">${escapeHtml(ejEs)}</span>` : ''}</div>` : ''}
             </li>`;
         });
         html += `</ul>`;
@@ -2141,12 +2153,14 @@ function renderDiccionarioHTML(data) {
             <ul style="list-style-type: none; padding-left: 0;">`;
         const preps = Array.isArray(data.notas_gramaticales.preposiciones) ? data.notas_gramaticales.preposiciones : [ { frances: data.notas_gramaticales.preposiciones, espanol: "" } ];
         preps.forEach(prep => {
-            if (typeof prep === 'string' && prep.trim()) {
-                html += `<li style="margin-bottom: 15px; padding: 5px 0;"><span class="fr-click">${escapeHtml(prep)}</span></li>`;
-            } else if (prep && prep.frances) {
+            if (typeof prep === 'string' && cleanDictText(prep)) {
+                html += `<li style="margin-bottom: 15px; padding: 5px 0;"><span class="fr-click">${esc(prep)}</span></li>`;
+            } else if (prep && cleanDictText(prep.frances)) {
+                const ejFr = cleanDictText(prep.ejemplo_frances);
+                const ejEs = cleanDictText(prep.ejemplo_espanol);
                 html += `<li style="margin-bottom: 15px; padding: 5px 0;">
-                    <div><strong class="fr-click" style="font-size: 1.1rem; color: var(--text-primary);">${escapeHtml(prep.frances)}</strong> ${prep.espanol ? `<span style="color: var(--text-secondary); font-size: 0.9em;">(${escapeHtml(prep.espanol)})</span>` : ''}</div>
-                    ${prep.ejemplo_frances ? `<div style="margin-top: 8px; padding-left: 10px; border-left: 2px solid var(--border-color); font-size: 1rem;"><span class="fr-click">${escapeHtml(prep.ejemplo_frances)}</span>${prep.ejemplo_espanol ? `<br><span style="color: var(--text-secondary); font-size: 0.9em;">${escapeHtml(prep.ejemplo_espanol)}</span>` : ''}</div>` : ''}
+                    <div><strong class="fr-click" style="font-size: 1.1rem; color: var(--text-primary);">${esc(prep.frances)}</strong> ${cleanDictText(prep.espanol) ? `<span style="color: var(--text-secondary); font-size: 0.9em;">(${esc(prep.espanol)})</span>` : ''}</div>
+                    ${ejFr ? `<div style="margin-top: 8px; padding-left: 10px; border-left: 2px solid var(--border-color); font-size: 1rem;"><span class="fr-click">${escapeHtml(ejFr)}</span>${ejEs ? `<br><span style="color: var(--text-secondary); font-size: 0.9em;">${escapeHtml(ejEs)}</span>` : ''}</div>` : ''}
                 </li>`;
             }
         });
@@ -2157,12 +2171,14 @@ function renderDiccionarioHTML(data) {
         html += `<h3><span class="material-symbols-outlined" style="vertical-align: middle;">link</span> Colocaciones</h3>
             <ul style="list-style-type: none; padding-left: 0;">`;
         data.colocaciones.forEach(col => {
-            if (typeof col === 'string' && col.trim()) {
-                html += `<li style="margin-bottom: 15px; padding: 5px 0;"><span class="fr-click">${escapeHtml(col)}</span></li>`;
-            } else if (col && col.frances) {
+            if (typeof col === 'string' && cleanDictText(col)) {
+                html += `<li style="margin-bottom: 15px; padding: 5px 0;"><span class="fr-click">${esc(col)}</span></li>`;
+            } else if (col && cleanDictText(col.frances)) {
+                const ejFr = cleanDictText(col.ejemplo_frances);
+                const ejEs = cleanDictText(col.ejemplo_espanol);
                 html += `<li style="margin-bottom: 15px; padding: 5px 0;">
-                    <div><strong class="fr-click" style="font-size: 1.1rem; color: var(--text-primary);">${escapeHtml(col.frances)}</strong> ${col.espanol ? `<span style="color: var(--text-secondary); font-size: 0.9em;">(${escapeHtml(col.espanol)})</span>` : ''}</div>
-                    ${col.ejemplo_frances ? `<div style="margin-top: 8px; padding-left: 10px; border-left: 2px solid var(--border-color); font-size: 1rem;"><span class="fr-click">${escapeHtml(col.ejemplo_frances)}</span>${col.ejemplo_espanol ? `<br><span style="color: var(--text-secondary); font-size: 0.9em;">${escapeHtml(col.ejemplo_espanol)}</span>` : ''}</div>` : ''}
+                    <div><strong class="fr-click" style="font-size: 1.1rem; color: var(--text-primary);">${esc(col.frances)}</strong> ${cleanDictText(col.espanol) ? `<span style="color: var(--text-secondary); font-size: 0.9em;">(${esc(col.espanol)})</span>` : ''}</div>
+                    ${ejFr ? `<div style="margin-top: 8px; padding-left: 10px; border-left: 2px solid var(--border-color); font-size: 1rem;"><span class="fr-click">${escapeHtml(ejFr)}</span>${ejEs ? `<br><span style="color: var(--text-secondary); font-size: 0.9em;">${escapeHtml(ejEs)}</span>` : ''}</div>` : ''}
                 </li>`;
             }
         });
@@ -2170,20 +2186,23 @@ function renderDiccionarioHTML(data) {
     }
 
     // Diferencias regionales
-    if (typeof data.diferencias_regionales === 'string' && data.diferencias_regionales.trim() && data.diferencias_regionales.trim().toLowerCase() !== 'uso estándar' && data.diferencias_regionales.trim().toLowerCase() !== 'n/a') {
+    const difReg = cleanDictText(data.diferencias_regionales);
+    if (difReg && difReg.toLowerCase() !== 'uso estándar' && difReg.toLowerCase() !== 'n/a') {
         html += `<h3><span class="material-symbols-outlined" style="vertical-align: middle;">public</span> Diferencias Regionales</h3>
         <div style="margin-bottom: 15px; padding: 5px 0;">
-            <p style="margin: 0; font-size: 1.05rem;">${escapeHtml(data.diferencias_regionales.trim())}</p>
+            <p style="margin: 0; font-size: 1.05rem;">${escapeHtml(difReg)}</p>
         </div>`;
     }
 
     // Micro-historia
-    if (data.micro_historia && (data.micro_historia.frances || data.micro_historia.espanol)) {
+    const mhFr = cleanDictText(data.micro_historia?.frances);
+    const mhEs = cleanDictText(data.micro_historia?.espanol);
+    if (mhFr || mhEs) {
         html += `<h3><span class="material-symbols-outlined" style="vertical-align: middle;">auto_stories</span> Micro-historia</h3>
         <ul style="list-style-type: none; padding-left: 0;">
             <li style="margin-bottom: 15px; padding: 5px 0;">
-                ${data.micro_historia.frances ? `<div style="font-size: 1.05rem; line-height: 1.6;"><span class="fr-click">${escapeHtml(data.micro_historia.frances)}</span></div>` : ''}
-                ${data.micro_historia.espanol ? `<div style="color: var(--text-secondary); font-size: 0.95em; margin-top: 8px; padding-top: 8px; border-top: 1px dashed var(--border-color);">${escapeHtml(data.micro_historia.espanol)}</div>` : ''}
+                ${mhFr ? `<div style="font-size: 1.05rem; line-height: 1.6;"><span class="fr-click">${escapeHtml(mhFr)}</span></div>` : ''}
+                ${mhEs ? `<div style="color: var(--text-secondary); font-size: 0.95em; margin-top: 8px; padding-top: 8px; border-top: 1px dashed var(--border-color);">${escapeHtml(mhEs)}</div>` : ''}
             </li>
         </ul>`;
     }

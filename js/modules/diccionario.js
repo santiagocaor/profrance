@@ -19,7 +19,8 @@ REGLAS ESTRICTAS:
 5. Proporciona una transcripción fonética simplificada leída en español (ej. para "oiseau", usa "ua-zó").
 6. Proporciona OBLIGATORIAMENTE entre 1 y MÁXIMO 2 sinónimos principales (NUNCA más de 2 sinónimos) y EXACTAMENTE 1 antónimo u opuesto conceptual relevante en francés con su traducción al español (ej. para 'boulot' -> 'travail'; antónimo -> 'chômage').
 7. Genera una "micro-historia" creativa de 3 líneas en francés que utilice la palabra buscada, junto con su traducción al español.
-8. NO incluyas NINGÚN texto conversacional antes o después del JSON. Tu respuesta debe ser ÚNICA y EXCLUSIVAMENTE un objeto JSON válido, sin delimitadores \`\`\`json, con esta estructura exacta:
+8. MUY IMPORTANTE (JSON PURO SIN HTML): A diferencia de otros módulos, aquí la app añade el audio interactivo automáticamente. NUNCA incluyas etiquetas HTML como \`<span class="fr-click">...</span>\`, \`<strong>\`, etc. dentro de ninguno de los campos del JSON; escribe únicamente texto plano en todos los valores.
+9. NO incluyas NINGÚN texto conversacional antes o después del JSON. Tu respuesta debe ser ÚNICA y EXCLUSIVAMENTE un objeto JSON válido, sin delimitadores \`\`\`json, con esta estructura exacta:
 {
   "entrada_original": "COPIA EXACTAMENTE la palabra que el usuario escribió, sin corregir ni alterar nada",
   "palabra_raiz": "La forma base de la palabra (infinitivo, o masculino singular)",
