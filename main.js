@@ -31,6 +31,7 @@ const dom = {
   mobileMenuBtn: document.getElementById('mobile-menu-btn'),
   closeSidebarBtn: document.getElementById('close-sidebar-btn'),
   sidebar: document.querySelector('.sidebar'),
+  sidebarBackdrop: document.getElementById('sidebar-backdrop'),
   inputPanel: document.getElementById('input-panel'),
   inputPanelToggle: document.getElementById('input-panel-toggle'),
   inputPanelSummaryText: document.getElementById('input-panel-summary-text'),
@@ -348,6 +349,22 @@ function renderNav() {
   });
 }
 
+function openSidebar() {
+  if (dom.sidebar) dom.sidebar.classList.add('open');
+  if (dom.sidebarBackdrop) {
+    dom.sidebarBackdrop.classList.add('visible');
+    dom.sidebarBackdrop.setAttribute('aria-hidden', 'false');
+  }
+}
+
+function closeSidebar() {
+  if (dom.sidebar) dom.sidebar.classList.remove('open');
+  if (dom.sidebarBackdrop) {
+    dom.sidebarBackdrop.classList.remove('visible');
+    dom.sidebarBackdrop.setAttribute('aria-hidden', 'true');
+  }
+}
+
 function selectModule(id) {
   currentModule = modules.find(m => m.id === id);
   
@@ -382,7 +399,7 @@ function selectModule(id) {
   renderInputs(currentModule.inputs);
   
   if(window.innerWidth <= 768) {
-      dom.sidebar.classList.remove('open');
+      closeSidebar();
   }
 }
 
@@ -601,12 +618,16 @@ function setupEvents() {
     await executePrompt(apiKey, prompt);
   });
   
-  // Mobile Menu
-  dom.mobileMenuBtn.addEventListener('click', () => {
-      dom.sidebar.classList.add('open');
-  });
-  dom.closeSidebarBtn.addEventListener('click', () => {
-      dom.sidebar.classList.remove('open');
+  // Mobile Menu & Backdrop
+  dom.mobileMenuBtn.addEventListener('click', openSidebar);
+  dom.closeSidebarBtn.addEventListener('click', closeSidebar);
+  if (dom.sidebarBackdrop) {
+      dom.sidebarBackdrop.addEventListener('click', closeSidebar);
+  }
+  document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && dom.sidebar && dom.sidebar.classList.contains('open')) {
+          closeSidebar();
+      }
   });
   
   // Save Lesson
@@ -1130,7 +1151,7 @@ function loadLesson(lesson) {
     if (dom.exportHtmlBtn) dom.exportHtmlBtn.classList.remove('hidden');
     
     if(window.innerWidth <= 768) {
-        dom.sidebar.classList.remove('open');
+        closeSidebar();
     }
 }
 
@@ -1599,20 +1620,29 @@ function exportToInteractiveHTML() {
     exportDirectHTML(lessonTitle, moduleTitle, contentHtml, dom.exportHtmlBtn);
 }
 
-// --- EXPORT / IMPORT LOGIC ---
+// --- EXPORT / IMPORT LOGIC (LECCIONES + DICCIONARIO) ---
 function exportLessons() {
     const lessons = getSavedLessons();
-    if(lessons.length === 0) {
-        alert("No tienes lecciones guardadas para exportar.");
+    const dictionary = getSavedDictionaryWords();
+
+    if (lessons.length === 0 && dictionary.length === 0) {
+        alert("No tienes lecciones ni palabras del diccionario guardadas para exportar.");
         return;
     }
-    
+
+    const payload = {
+        version: 2,
+        exportedAt: new Date().toISOString(),
+        lessons,
+        dictionary
+    };
+
     // Patrón moderno: no inserta nada en el DOM
-    const blob = new Blob([JSON.stringify(lessons, null, 2)], { type: 'application/json' });
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const downloadAnchor = document.createElement('a');
     downloadAnchor.href = url;
-    downloadAnchor.download = `lecciones_frances_quebec_${new Date().toISOString().slice(0,10)}.json`;
+    downloadAnchor.download = `respaldo_frances_quebec_${new Date().toISOString().slice(0,10)}.json`;
     downloadAnchor.click();
     URL.revokeObjectURL(url); // Liberar memoria inmediatamente
 }
@@ -1624,11 +1654,22 @@ function importLessons(e) {
     const reader = new FileReader();
     reader.onload = function(evt) {
         try {
-            const imported = JSON.parse(evt.target.result);
-            if (!Array.isArray(imported)) throw new Error("El archivo no contiene un listado válido.");
+            const parsed = JSON.parse(evt.target.result);
+            let rawLessons = [];
+            let rawDictionary = [];
+
+            // Compatibilidad retroactiva: array plano (v1) u objeto estructurado (v2)
+            if (Array.isArray(parsed)) {
+                rawLessons = parsed;
+            } else if (parsed && typeof parsed === 'object' && (Array.isArray(parsed.lessons) || Array.isArray(parsed.dictionary))) {
+                rawLessons = Array.isArray(parsed.lessons) ? parsed.lessons : [];
+                rawDictionary = Array.isArray(parsed.dictionary) ? parsed.dictionary : [];
+            } else {
+                throw new Error("El archivo no contiene un respaldo válido.");
+            }
             
-            // Validar y normalizar cada lección del archivo
-            const validImported = imported
+            // 1. Validar y fusionar lecciones
+            const validImportedLessons = rawLessons
                 .filter(item => item && typeof item === 'object' && typeof item.title === 'string' && typeof item.content === 'string' && item.content.trim())
                 .map((item, idx) => ({
                     id: (typeof item.id === 'string' && item.id.trim()) ? item.id.trim() : `${Date.now()}_${idx}`,
@@ -1637,41 +1678,91 @@ function importLessons(e) {
                     module: (typeof item.module === 'string' && item.module.trim()) ? item.module.trim() : 'General'
                 }));
 
-            if (imported.length > 0 && validImported.length === 0) {
-                throw new Error("El formato de las lecciones no es compatible.");
+            // 2. Validar y fusionar palabras del diccionario
+            const validImportedDict = rawDictionary
+                .filter(item => item && typeof item === 'object' && item.data && typeof item.data === 'object')
+                .map(item => {
+                    const rawWord = (typeof item.entrada_original === 'string' && item.entrada_original.trim())
+                        ? item.entrada_original.trim()
+                        : (typeof item.palabra_raiz === 'string' && item.palabra_raiz.trim() ? item.palabra_raiz.trim() : '');
+                    const wordLower = rawWord.toLowerCase();
+                    if (!wordLower) return null;
+                    const id = (typeof item.id === 'string' && item.id.trim())
+                        ? item.id.trim()
+                        : wordLower.replace(/[^a-z0-9àâäéèêëîïôöùûüçñ_-]/gi, '_');
+                    return {
+                        id,
+                        entrada_original: rawWord,
+                        palabra_raiz: (typeof item.palabra_raiz === 'string' && item.palabra_raiz.trim()) ? item.palabra_raiz.trim() : wordLower,
+                        data: item.data,
+                        isFavorite: Boolean(item.isFavorite),
+                        updatedAt: typeof item.updatedAt === 'string' ? item.updatedAt : new Date().toISOString()
+                    };
+                })
+                .filter(Boolean);
+
+            if ((rawLessons.length > 0 || rawDictionary.length > 0) && validImportedLessons.length === 0 && validImportedDict.length === 0) {
+                throw new Error("El formato de los datos no es compatible.");
             }
             
-            const existing = getSavedLessons();
-            
-            // Evitar duplicados basados en ID o contenido
-            const merged = [...existing];
-            const newlyAdded = [];
-            validImported.forEach(imp => {
-                if (!merged.some(ext => ext.id === imp.id || ext.content === imp.content)) {
-                    merged.push(imp);
-                    newlyAdded.push(imp);
+            const existingLessons = getSavedLessons();
+            const mergedLessons = [...existingLessons];
+            const newlyAddedLessons = [];
+            validImportedLessons.forEach(imp => {
+                if (!mergedLessons.some(ext => ext.id === imp.id || ext.content === imp.content)) {
+                    mergedLessons.push(imp);
+                    newlyAddedLessons.push(imp);
                 }
             });
-            
-            localStorage.setItem('savedLessons', JSON.stringify(merged));
-
-            // Sincronizar las lecciones importadas con Firebase si el usuario inició sesión
-            if (currentUser && newlyAdded.length > 0) {
-                const lessonsSyncedKey = `syncedLessonIds_${currentUser.uid}`;
-                const synced = getSyncedIds(lessonsSyncedKey);
-                newlyAdded.forEach(lesson => {
-                    synced.add(lesson.id);
-                    saveLessonToCloud(currentUser.uid, lesson).catch(err => {
-                        console.error("Error subiendo lección importada a Firestore:", err);
-                    });
-                });
-                setSyncedIds(lessonsSyncedKey, synced);
+            if (newlyAddedLessons.length > 0) {
+                localStorage.setItem('savedLessons', JSON.stringify(mergedLessons));
             }
 
-            alert(`¡Importación exitosa! Se añadieron ${newlyAdded.length} lecciones nuevas.`);
+            const existingDict = getSavedDictionaryWords();
+            const mergedDict = [...existingDict];
+            const newlyAddedDict = [];
+            validImportedDict.forEach(impW => {
+                if (!mergedDict.some(ext => ext.id === impW.id)) {
+                    mergedDict.push(impW);
+                    newlyAddedDict.push(impW);
+                }
+            });
+            if (newlyAddedDict.length > 0) {
+                setSavedDictionaryWords(mergedDict);
+            }
+
+            // Sincronizar los nuevos datos importados con Firebase si el usuario inició sesión
+            if (currentUser) {
+                if (newlyAddedLessons.length > 0) {
+                    const lessonsSyncedKey = `syncedLessonIds_${currentUser.uid}`;
+                    const synced = getSyncedIds(lessonsSyncedKey);
+                    newlyAddedLessons.forEach(lesson => {
+                        synced.add(lesson.id);
+                        saveLessonToCloud(currentUser.uid, lesson).catch(err => {
+                            console.error("Error subiendo lección importada a Firestore:", err);
+                        });
+                    });
+                    setSyncedIds(lessonsSyncedKey, synced);
+                }
+                if (newlyAddedDict.length > 0) {
+                    const dictSyncedKey = `syncedDictIds_${currentUser.uid}`;
+                    const syncedDict = getSyncedIds(dictSyncedKey);
+                    newlyAddedDict.forEach(wordItem => {
+                        syncedDict.add(wordItem.id);
+                        saveDictionaryWordToCloud(currentUser.uid, wordItem).catch(err => {
+                            console.error("Error subiendo palabra importada a Firestore:", err);
+                        });
+                    });
+                    setSyncedIds(dictSyncedKey, syncedDict);
+                }
+            }
+
+            alert(`¡Importación exitosa! Se añadieron ${newlyAddedLessons.length} lecciones y ${newlyAddedDict.length} palabras del diccionario.`);
             
             if (currentModule && currentModule.id === 'saved_lessons') {
                 renderSavedLessonsView();
+            } else if (currentModule && currentModule.id === 'diccionario') {
+                renderDictionaryHistorySection(dom.dynamicInputs);
             }
         } catch(err) {
             alert("Error al importar el archivo: " + err.message);
