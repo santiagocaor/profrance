@@ -1997,8 +1997,17 @@ function speakText(text, customRate = null) {
 window.speakText = speakText;
 
 function preprocessMarkdown(text) {
+    if (typeof text !== 'string') return '';
+    let result = text;
+    // Si la IA envolvió tarjetas 3D en bloques de código ```html ... ```, quitar las cercas para renderizarlas
+    result = result.replace(/```(?:html)?\s*\n?([\s\S]*?<div\s+class="flashcard-container[\s\S]*?)\n?\s*```/gi, '$1');
+    // Evitar que marked interprete líneas HTML indentadas (4+ espacios) de las tarjetas como bloques <pre><code>
+    if (result.includes('flashcard-container')) {
+        result = result.replace(/^[ \t]{2,}(<\/?(?:div|span|br|small)\b)/gim, '$1');
+    }
     // Si la IA envolvió el span HTML en backticks de código, removemos los backticks para que se renderice como HTML vivo
-    return text.replace(/`(<span\b[^>]*>.*?<\/span>)`/gi, '$1');
+    result = result.replace(/`(<span\b[^>]*>.*?<\/span>)`/gi, '$1');
+    return result;
 }
 
 function processFrenchText(html) {
