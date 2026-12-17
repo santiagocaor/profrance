@@ -96,13 +96,17 @@ body {
   background-color: var(--bg-color);
   color: var(--text-primary);
   line-height: 1.6;
+  /* 100dvh = alto realmente visible. En el móvil, 100vh incluye la zona tapada por las barras del
+     navegador (Chrome en Android), y el final de la respuesta quedaba fuera de la pantalla. */
   height: 100vh;
+  height: 100dvh;
   overflow: hidden;
 }
 
 .app-container {
   display: flex;
   height: 100vh;
+  height: 100dvh;
   position: relative;
 }
 
@@ -111,6 +115,7 @@ body {
   width: 280px;
   height: 100%;
   max-height: 100vh;
+  max-height: 100dvh;
   background-color: var(--sidebar-bg);
   border-right: 1px solid var(--border-color);
   display: flex;
@@ -865,6 +870,8 @@ body {
   .workspace {
     flex-direction: column;
     overflow-y: auto;
+    /* Margen al final para que la última línea no quede pegada al borde (ni bajo la barra de gestos) */
+    padding-bottom: calc(1.5rem + env(safe-area-inset-bottom, 0px));
   }
 
   .input-panel,
