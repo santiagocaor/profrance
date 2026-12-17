@@ -1,5 +1,36 @@
 import { marked } from 'marked';
 import DOMPurify from 'dompurify';
+
+// ==========================================
+// ACCESIBILIDAD
+// ==========================================
+// Los iconos de Material Symbols son texto ("content_copy", "close"...): un lector de pantalla
+// los leería en voz alta. Se ocultan, y los botones que solo tienen icono toman su nombre del `title`.
+function hideDecorativeIcons(root) {
+  const icons = root.matches?.('.material-symbols-outlined') ? [root] : [];
+  icons.push(...(root.querySelectorAll?.('.material-symbols-outlined') ?? []));
+  icons.forEach(icon => {
+    if (!icon.matches('button, [role="button"]')) icon.setAttribute('aria-hidden', 'true');
+  });
+}
+hideDecorativeIcons(document.body);
+new MutationObserver(mutations => {
+  mutations.forEach(m => m.addedNodes.forEach(node => {
+    if (node.nodeType === Node.ELEMENT_NODE) hideDecorativeIcons(node);
+  }));
+}).observe(document.body, { childList: true, subtree: true });
+
+// Elementos que no son <button> pero actúan como botones: alcanzables con Tab y activables con Enter o Espacio
+function makeKeyboardButton(el) {
+  el.setAttribute('role', 'button');
+  el.tabIndex = 0;
+}
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Enter' && e.key !== ' ') return;
+  if (!(e.target instanceof Element) || !e.target.matches('[role="button"]')) return;
+  e.preventDefault();
+  e.target.click();
+});
 import { modules } from './js/modules.js';
 import { generateContent, geminiFetch } from './js/api.js';
 import { 
@@ -438,7 +469,7 @@ function setupAuth() {
     if (user) {
       if (dom.authLoggedOut) dom.authLoggedOut.classList.add('hidden');
       if (dom.authLoggedIn) dom.authLoggedIn.classList.remove('hidden');
-      if (dom.userAvatar) dom.userAvatar.src = user.photoURL || 'logo.png';
+      if (dom.userAvatar) dom.userAvatar.src = user.photoURL || 'icon-192.png';
       if (dom.userName) dom.userName.textContent = user.displayName || user.email || 'Usuario';
 
       if (dom.cloudSyncStatus) {
@@ -1163,24 +1194,22 @@ function renderDictionaryHistorySection(container) {
   chipsDiv.className = 'dict-history-chips';
 
   words.forEach(item => {
+    const label = item.entrada_original || item.palabra_raiz;
     const chip = document.createElement('div');
     chip.className = `dict-chip ${item.isFavorite ? 'favorite' : ''}`;
-    chip.title = `Ver detalles de: ${item.entrada_original || item.palabra_raiz}`;
-    
+
+    // Dos botones reales: se puede llegar a ambos con el teclado (Tab) y activarlos con Enter
     chip.innerHTML = `
-      <span class="material-symbols-outlined dict-chip-star">${item.isFavorite ? 'star' : 'bookmark_border'}</span>
-      <span>${escapeHtml(item.entrada_original || item.palabra_raiz)}</span>
-      <span class="material-symbols-outlined dict-chip-delete" title="Eliminar del historial">close</span>
+      <button type="button" class="dict-chip-open" title="${escapeHtml(`Ver detalles de: ${label}`)}">
+        <span class="material-symbols-outlined dict-chip-star">${item.isFavorite ? 'star' : 'bookmark_border'}</span>
+        <span>${escapeHtml(label)}</span>
+      </button>
+      <button type="button" class="material-symbols-outlined dict-chip-delete" title="Eliminar del historial"
+        aria-label="${escapeHtml(`Eliminar ${label} del historial`)}">close</button>
     `;
 
-    chip.addEventListener('click', (e) => {
-      if (e.target.classList.contains('dict-chip-delete') || e.target.parentElement.classList.contains('dict-chip-delete')) {
-        e.stopPropagation();
-        deleteDictionaryWord(item.id);
-        return;
-      }
-      displaySavedDictionaryWord(item);
-    });
+    chip.querySelector('.dict-chip-open').addEventListener('click', () => displaySavedDictionaryWord(item));
+    chip.querySelector('.dict-chip-delete').addEventListener('click', () => deleteDictionaryWord(item.id));
 
     chipsDiv.appendChild(chip);
   });
@@ -1276,6 +1305,7 @@ function renderSavedLessonsView(selectedModuleFilter = null) {
             
             const folder = document.createElement('div');
             folder.className = 'saved-folder';
+            makeKeyboardButton(folder);
             
             folder.innerHTML = `
                 <div class="saved-folder-info">
@@ -1301,6 +1331,7 @@ function renderSavedLessonsView(selectedModuleFilter = null) {
         filtered.forEach(lesson => {
             const card = document.createElement('div');
             card.className = 'saved-card';
+            makeKeyboardButton(card);
             
             const info = document.createElement('div');
             const parsedDate = parseInt(lesson.id, 10);
@@ -2239,7 +2270,7 @@ function processFrenchText(html) {
         
         const newContent = words.map(w => `<span class="fr-word">${escapeHtml(w)}</span>`).join(' ');
         
-        el.innerHTML = `${newContent} <span class="material-symbols-outlined fr-sentence-play" title="Reproducir frase completa">volume_up</span>`;
+        el.innerHTML = `${newContent} <span class="material-symbols-outlined fr-sentence-play" role="button" tabindex="0" title="Reproducir frase completa" aria-label="Reproducir frase completa">volume_up</span>`;
     });
     
     return tempDiv.innerHTML;

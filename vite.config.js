@@ -63,9 +63,12 @@ function copyStaticAssets() {
         cpSync(dataDir, resolve(outDir, 'data'), { recursive: true });
       }
 
-      const logoFile = resolve(root, 'logo.png');
-      if (existsSync(logoFile)) {
-        cpSync(logoFile, resolve(outDir, 'logo.png'));
+      // Iconos pequeños recortados de logo.png (el original, de 1,4 MB, no se publica)
+      for (const icon of ['favicon-32.png', 'icon-192.png']) {
+        const iconFile = resolve(root, icon);
+        if (existsSync(iconFile)) {
+          cpSync(iconFile, resolve(outDir, icon));
+        }
       }
     }
   };
