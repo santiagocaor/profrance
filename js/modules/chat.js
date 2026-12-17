@@ -1,5 +1,7 @@
 export const chatModule = {
   id: 'chat',
+  usesLevelGuide: true,
+  fixedInputPanel: true,
   title: 'Simulador de Conversación',
   icon: 'forum',
   description: 'Chat interactivo con corrección en tiempo real.',
