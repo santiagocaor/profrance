@@ -3,6 +3,8 @@ export const diccionarioModule = {
   title: 'Diccionario',
   icon: 'menu_book',
   description: 'Búsqueda lingüística completa con significados, fonética, expresiones, sinónimos y micro-historias.',
+  // Salida JSON nativa de Gemini: evita bloques ```json, texto extra o JSON mal cerrado
+  responseMimeType: 'application/json',
   inputs: [
     { id: 'input_palabra', label: 'Palabra en Francés', type: 'text', placeholder: 'Ej: boulot, allait, perdues...' }
   ],

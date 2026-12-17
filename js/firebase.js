@@ -1,11 +1,11 @@
-import { initializeApp } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-app.js";
+import { initializeApp } from "firebase/app";
 import { 
   getAuth, 
   GoogleAuthProvider, 
   signInWithPopup, 
   signOut, 
   onAuthStateChanged 
-} from "https://www.gstatic.com/firebasejs/10.8.0/firebase-auth.js";
+} from "firebase/auth";
 import { 
   getFirestore, 
   initializeFirestore,
@@ -15,10 +15,9 @@ import {
   doc, 
   setDoc, 
   deleteDoc, 
-  updateDoc,
   onSnapshot, 
   query 
-} from "https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js";
+} from "firebase/firestore";
 
 const firebaseConfig = {
   apiKey: "AIzaSyDNPMd11HldQlqSweyESfAnXqGmpl34ZfM",
@@ -75,13 +74,15 @@ export function onAuthChange(callback) {
 // MÓDULO DICCIONARIO - SINCRONIZACIÓN EN LA NUBE
 // ==========================================
 
+// Se escribe el documento completo (sin merge): con merge, Firestore fusiona en profundidad
+// el mapa `data` y conservaría claves obsoletas de una definición anterior de la palabra.
 export async function saveDictionaryWordToCloud(userId, wordItem) {
   if (!userId || !wordItem.id) return;
   const docRef = doc(db, "users", userId, "dictionary", wordItem.id);
   await setDoc(docRef, {
     ...wordItem,
-    updatedAt: new Date().toISOString()
-  }, { merge: true });
+    updatedAt: wordItem.updatedAt || new Date().toISOString()
+  });
 }
 
 export async function deleteDictionaryWordFromCloud(userId, wordId) {
@@ -90,13 +91,16 @@ export async function deleteDictionaryWordFromCloud(userId, wordId) {
   await deleteDoc(docRef);
 }
 
-export async function toggleDictionaryFavoriteInCloud(userId, wordId, isFavorite) {
-  if (!userId || !wordId) return;
-  const docRef = doc(db, "users", userId, "dictionary", wordId);
-  await updateDoc(docRef, {
-    isFavorite: Boolean(isFavorite),
-    updatedAt: new Date().toISOString()
-  });
+// Convierte un snapshot en { docs: [{ item, pending }], fromCache }.
+// `pending` indica que la escritura local aún no fue confirmada por el servidor (podría ser rechazada).
+// `fromCache` indica que los datos vienen de la caché local y pueden estar desactualizados.
+function toSyncSnapshot(snapshot, sortFn) {
+  const docs = snapshot.docs.map((docSnap) => ({
+    item: docSnap.data(),
+    pending: docSnap.metadata.hasPendingWrites
+  }));
+  docs.sort((a, b) => sortFn(a.item, b.item));
+  return { docs, fromCache: snapshot.metadata.fromCache };
 }
 
 export function subscribeToCloudDictionary(userId, callback) {
@@ -104,14 +108,10 @@ export function subscribeToCloudDictionary(userId, callback) {
   const q = query(
     collection(db, "users", userId, "dictionary")
   );
-  return onSnapshot(q, (snapshot) => {
-    const cloudWords = [];
-    snapshot.forEach((docSnap) => {
-      cloudWords.push(docSnap.data());
-    });
+  // includeMetadataChanges: recibir también el aviso cuando el servidor confirma una escritura pendiente
+  return onSnapshot(q, { includeMetadataChanges: true }, (snapshot) => {
     // Ordenar por fecha descendente (más recientes primero)
-    cloudWords.sort((a, b) => new Date(b.updatedAt || 0) - new Date(a.updatedAt || 0));
-    callback(cloudWords);
+    callback(toSyncSnapshot(snapshot, (a, b) => new Date(b.updatedAt || 0) - new Date(a.updatedAt || 0)));
   }, (error) => {
     console.error("Error en la sincronización en tiempo real del diccionario:", error);
   });
@@ -126,8 +126,8 @@ export async function saveLessonToCloud(userId, lesson) {
   const docRef = doc(db, "users", userId, "saved_lessons", lesson.id);
   await setDoc(docRef, {
     ...lesson,
-    updatedAt: new Date().toISOString()
-  }, { merge: true });
+    updatedAt: lesson.updatedAt || new Date().toISOString()
+  });
 }
 
 export async function deleteLessonFromCloud(userId, lessonId) {
@@ -141,14 +141,9 @@ export function subscribeToCloudLessons(userId, callback) {
   const q = query(
     collection(db, "users", userId, "saved_lessons")
   );
-  return onSnapshot(q, (snapshot) => {
-    const cloudLessons = [];
-    snapshot.forEach((docSnap) => {
-      cloudLessons.push(docSnap.data());
-    });
+  return onSnapshot(q, { includeMetadataChanges: true }, (snapshot) => {
     // Ordenar por fecha descendente
-    cloudLessons.sort((a, b) => parseInt(b.id || 0) - parseInt(a.id || 0));
-    callback(cloudLessons);
+    callback(toSyncSnapshot(snapshot, (a, b) => parseInt(b.id || 0, 10) - parseInt(a.id || 0, 10)));
   }, (error) => {
     console.error("Error en la sincronización en tiempo real de lecciones:", error);
   });

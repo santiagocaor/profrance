@@ -1,5 +1,6 @@
 export const analizadorModule = {
   id: 'analizador',
+  layout: 'lectura',
   title: 'Analizador de Texto',
   icon: 'document_scanner',
   description: 'Analiza, clasifica el nivel CEFR y traduce cualquier noticia, historia o texto en francés.',

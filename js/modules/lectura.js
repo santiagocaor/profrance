@@ -1,5 +1,7 @@
 export const lecturaModule = {
   id: 'lectura',
+  layout: 'lectura',
+  usesLevelGuide: true,
   title: 'Práctica de Lectura',
   icon: 'chrome_reader_mode',
   description: 'Genera textos para practicar lectura y vocabulario.',

@@ -8,97 +8,114 @@ const SYSTEM_INSTRUCTION = `Eres un profesor nativo de francés experto en la en
 - Formato de salida: Sé ultra conciso. Toda respuesta debe venir formateada en Markdown limpio (usando títulos '###', reglas horizontales '---', negritas '**' y viñetas '*') para garantizar una lectura rápida y directa en móvil.`;
 
 const MODELS = ['gemini-2.5-flash', 'gemini-2.5-pro', 'gemini-2.0-flash'];
+const API_BASE = 'https://generativelanguage.googleapis.com/v1beta';
+const REQUEST_TIMEOUT_MS = 60000;
 
-export async function generateContent(apiKey, prompt) {
+// Códigos HTTP en los que tiene sentido probar con el siguiente modelo:
+// modelo inexistente o retirado (404), cuota agotada (429) y fallos o sobrecarga del servidor (5xx).
+// Cualquier otro error (400 de petición inválida, 401/403 de credenciales...) se repetiría igual en
+// todos los modelos, así que se informa de inmediato.
+const RETRYABLE_STATUS = new Set([404, 429, 500, 502, 503, 504]);
+
+class GeminiError extends Error {
+  constructor(message, { retryable = false, status = null } = {}) {
+    super(message);
+    this.name = 'GeminiError';
+    this.retryable = retryable;
+    this.status = status; // código HTTP, si lo hubo
+  }
+}
+
+// La API Key va en la cabecera x-goog-api-key y no en la URL, donde podría quedar en registros,
+// historiales o herramientas de depuración.
+export function geminiFetch(apiKey, path, options = {}, timeoutMs = REQUEST_TIMEOUT_MS) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  return fetch(`${API_BASE}/${path}`, {
+    ...options,
+    headers: { ...(options.headers || {}), 'x-goog-api-key': apiKey },
+    signal: controller.signal
+  }).finally(() => clearTimeout(timer));
+}
+
+async function readErrorMessage(response) {
+  try {
+    const errorData = await response.json();
+    if (errorData?.error?.message) return errorData.error.message;
+  } catch (_) {
+    // La respuesta de error no es JSON válido (ej. 502/503 HTML)
+  }
+  return `Error HTTP ${response.status} en la solicitud a Gemini`;
+}
+
+async function requestModel(apiKey, model, prompt, { responseMimeType } = {}) {
+  const generationConfig = { temperature: 0.7 };
+  if (responseMimeType) generationConfig.responseMimeType = responseMimeType;
+
+  let response;
+  try {
+    response = await geminiFetch(apiKey, `models/${model}:generateContent`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        systemInstruction: { parts: [{ text: SYSTEM_INSTRUCTION }] },
+        contents: [{ role: 'user', parts: [{ text: prompt }] }],
+        generationConfig
+      })
+    });
+  } catch (error) {
+    if (error.name === 'AbortError') {
+      // No se prueba otro modelo: el usuario ya esperó el tiempo máximo
+      throw new GeminiError(`Gemini no respondió en ${REQUEST_TIMEOUT_MS / 1000} segundos. Revisa tu conexión e inténtalo de nuevo.`);
+    }
+    // Error de red (TypeError): puede ser puntual, se prueba el siguiente modelo
+    throw new GeminiError(`Error de conexión con Gemini: ${error.message}`, { retryable: true });
+  }
+
+  if (!response.ok) {
+    const msg = await readErrorMessage(response);
+    throw new GeminiError(msg, { retryable: RETRYABLE_STATUS.has(response.status), status: response.status });
+  }
+
+  const data = await response.json();
+
+  if (!data.candidates || data.candidates.length === 0) {
+    const blockReason = data.promptFeedback?.blockReason;
+    throw new GeminiError(blockReason
+      ? `La solicitud fue bloqueada por el filtro de seguridad: ${blockReason}`
+      : 'La API no devolvió ninguna respuesta. Intenta reformular tu solicitud.');
+  }
+
+  const candidate = data.candidates[0];
+  const text = candidate.content?.parts?.[0]?.text;
+  if (!text) {
+    const finishReason = candidate.finishReason;
+    throw new GeminiError(finishReason && finishReason !== 'STOP'
+      ? `La respuesta fue interrumpida: ${finishReason}`
+      : 'La API devolvió una respuesta vacía. Intenta de nuevo.');
+  }
+  return text;
+}
+
+/**
+ * Genera contenido con Gemini probando los modelos en orden de prioridad.
+ * @param {string} apiKey
+ * @param {string} prompt
+ * @param {{ responseMimeType?: string }} [options] p. ej. 'application/json' para salida JSON nativa
+ */
+export async function generateContent(apiKey, prompt, options = {}) {
   if (!apiKey) {
     throw new Error('Por favor, ingresa tu API Key de Gemini en la barra lateral.');
   }
 
   let lastError = null;
-
-  // Intenta con los modelos disponibles en orden de prioridad
   for (const model of MODELS) {
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`;
-    const payload = {
-      systemInstruction: {
-        parts: [{ text: SYSTEM_INSTRUCTION }]
-      },
-      contents: [{
-        role: 'user',
-        parts: [{ text: prompt }]
-      }],
-      generationConfig: {
-        temperature: 0.7,
-      }
-    };
-
     try {
-      const response = await fetch(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload)
-      });
-
-      if (!response.ok) {
-        let msg = `Error HTTP ${response.status} en la solicitud a Gemini`;
-        try {
-          const errorData = await response.json();
-          if (errorData?.error?.message) {
-            msg = errorData.error.message;
-          }
-        } catch (_) {
-          // La respuesta de error no es JSON válido (ej. 502/503 HTML)
-        }
-
-        // Fallar rápido si la API Key es inválida o no tiene permisos
-        if (
-          response.status === 401 ||
-          response.status === 403 ||
-          /api key not valid|api_key_invalid/i.test(msg)
-        ) {
-          throw new Error(msg);
-        }
-
-        console.warn(`Aviso en ${model} (${response.status}): ${msg}. Probando siguiente modelo...`);
-        lastError = new Error(msg);
-        continue; // Conmutar automáticamente al siguiente modelo
-      }
-
-      const data = await response.json();
-
-      if (!data.candidates || data.candidates.length === 0) {
-        const blockReason = data.promptFeedback?.blockReason;
-        throw new Error(blockReason
-          ? `La solicitud fue bloqueada por el filtro de seguridad: ${blockReason}`
-          : 'La API no devolvió ninguna respuesta. Intenta reformular tu solicitud.');
-      }
-
-      const candidate = data.candidates[0];
-      if (!candidate.content?.parts?.[0]?.text) {
-        const finishReason = candidate.finishReason;
-        throw new Error(finishReason && finishReason !== 'STOP'
-          ? `La respuesta fue interrumpida: ${finishReason}`
-          : 'La API devolvió una respuesta vacía. Intenta de nuevo.');
-      }
-
-      return candidate.content.parts[0].text;
+      return await requestModel(apiKey, model, prompt, options);
     } catch (error) {
+      if (!(error instanceof GeminiError) || !error.retryable) throw error;
+      console.warn(`Fallo recuperable en ${model}: ${error.message}. Probando siguiente modelo...`);
       lastError = error;
-      // No reintentar otros modelos si es un error definitivo de credenciales o filtro de seguridad
-      if (
-        /api key not valid|api_key_invalid|filtro de seguridad/i.test(error.message || '')
-      ) {
-        throw error;
-      }
-      // Si es error de cuota, modelo no disponible, sobrecarga o error de red, probar siguiente modelo
-      if (
-        error instanceof TypeError ||
-        /quota|limit|exceeded|not found|not supported|overloaded|unavailable|503|502|429/i.test(error.message || '')
-      ) {
-        console.warn(`Fallo recuperable en ${model}: ${error.message}. Probando siguiente modelo...`);
-        continue;
-      }
-      throw error;
     }
   }
 

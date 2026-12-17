@@ -1,15 +1,22 @@
-import { modules } from './js/modules.js';
-import { generateContent } from './js/api.js';
+import { marked } from 'marked';
+import { makeKeyboardButton } from './js/a11y.js';
+import { escapeHtml, sanitizeHtml, cleanFrenchWord, cleanAndParseJSON, preprocessMarkdown, processFrenchText } from './js/html.js';
+import { showButtonFeedback } from './js/ui.js';
+import { LESSONS_KEY, DICT_KEY, getSavedLessons, getSavedDictionaryWords, setSavedDictionaryWords, getSyncedIds, setSyncedIds, adoptLocalDataFor, releaseLocalData, reconcileWithCloud, isValidDocId, makeDictionaryId, uploadLesson, uploadDictionaryWord } from './js/storage.js';
+import { getModuleTitle, resolveLessonModuleId, lessonFolderName } from './js/lesson-modules.js';
+import { setAudioRate, speakText } from './js/audio.js';
+import { cleanDictText, renderDiccionarioHTML } from './js/render/diccionario.js';
+import { renderLecturaLayout } from './js/render/lectura.js';
+import { exportDirectHTML } from './js/export-html.js';
+import { modules, findModule } from './js/modules.js';
+import { generateContent, geminiFetch } from './js/api.js';
 import { 
   loginWithGoogle, 
   logoutUser, 
   onAuthChange, 
-  saveLessonToCloud, 
   deleteLessonFromCloud, 
   subscribeToCloudLessons,
-  saveDictionaryWordToCloud,
   deleteDictionaryWordFromCloud,
-  toggleDictionaryFavoriteInCloud,
   subscribeToCloudDictionary
 } from './js/firebase.js';
 
@@ -52,108 +59,32 @@ const dom = {
 };
 
 let currentLessonTitle = '';
-let currentLoadedLessonModule = null;
+// Lección cargada desde "Mis Lecciones Guardadas" (null si lo mostrado viene de una respuesta nueva)
+let currentLoadedLesson = null;
 let chatHistory = [];
 let currentChatLevel = '';
 let currentChatTopic = '';
 let chatSessionId = 0;
-let currentAudioRate = 0.9;
 let pronunciadorAudioRate = 1.0;
 let currentUser = null;
 let unsubscribeCloudSync = null;
 let unsubscribeDictSync = null;
 let currentDictionaryWord = null;
 
-// Feedback temporal seguro en botones de acción (evita atascarse en check_circle con doble clic)
-function showButtonFeedback(btn, durationMs = 2000) {
-  if (!btn) return;
-  if (!btn.dataset.originalHtml) {
-    btn.dataset.originalHtml = btn.innerHTML;
-  }
-  if (btn.dataset.feedbackTimer) {
-    clearTimeout(Number(btn.dataset.feedbackTimer));
-  }
-  btn.innerHTML = '<span class="material-symbols-outlined">check_circle</span>';
-  const timerId = setTimeout(() => {
-    btn.innerHTML = btn.dataset.originalHtml;
-    delete btn.dataset.feedbackTimer;
-  }, durationMs);
-  btn.dataset.feedbackTimer = String(timerId);
-}
+// Control de peticiones a Gemini: cada envío recibe un id; al cambiar de módulo se invalida,
+// de modo que una respuesta que llegue tarde se descarta en vez de pintarse en otro módulo.
+let activeRequestId = 0;
+let requestInFlight = false;
 
-// Utilidad para escapar HTML en mensajes de error y textos dinámicos (prevención XSS)
-function escapeHtml(str) {
-  const div = document.createElement('div');
-  div.textContent = str == null ? '' : String(str);
-  return div.innerHTML;
-}
-
-// Sanitización centralizada de HTML con fallback seguro si DOMPurify no cargó
-function sanitizeHtml(html, extraAttrs = []) {
-  if (typeof DOMPurify !== 'undefined') {
-    return DOMPurify.sanitize(html, { ADD_ATTR: ['class', 'style', 'title', ...extraAttrs] });
-  }
-  const tmp = document.createElement('div');
-  tmp.innerHTML = html;
-  tmp.querySelectorAll('script, iframe, object, embed, link, style').forEach(el => el.remove());
-  tmp.querySelectorAll('*').forEach(el => {
-    [...el.attributes].forEach(attr => {
-      if (/^on/i.test(attr.name) || /^\s*javascript:/i.test(attr.value)) {
-        el.removeAttribute(attr.name);
-      }
-    });
-  });
-  return tmp.innerHTML;
-}
-
-// Registro de IDs ya sincronizados con Firestore por usuario para no resucitar elementos eliminados en otros dispositivos
-function getSyncedIds(storageKey) {
-  try {
-    const raw = localStorage.getItem(storageKey);
-    const parsed = raw ? JSON.parse(raw) : [];
-    return new Set(Array.isArray(parsed) ? parsed : []);
-  } catch {
-    return new Set();
-  }
-}
-
-function setSyncedIds(storageKey, idsSet) {
-  try {
-    localStorage.setItem(storageKey, JSON.stringify([...idsSet]));
-  } catch (e) {
-    console.warn('No se pudo actualizar registro de IDs sincronizados:', e);
-  }
-}
-
-// Limpia puntuación al inicio y al final de una palabra francesa sin destruir apóstrofes ni guiones internos
-function cleanFrenchWord(rawWord) {
-  return String(rawWord || '')
-    .replace(/^[.,/#!$%^&*;:{}=_`~()?"'«»„“”’‘—–\-¡¿\[\]]+|[.,/#!$%^&*;:{}=_`~()?"'«»„“”’‘—–\-¡¿\[\]]+$/g, '')
-    .trim();
-}
-
-// Utilidad para extraer y parsear JSON de forma robusta ignorando markdown codeblocks o texto adicional
-function cleanAndParseJSON(str) {
-  if (typeof str !== 'string') return str;
-  let clean = str.trim();
-  
-  // Remover bloques de código markdown si los hay
-  if (clean.startsWith('```')) {
-    clean = clean.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '');
-  }
-
-  const firstBrace = clean.indexOf('{');
-  const lastBrace = clean.lastIndexOf('}');
-  if (firstBrace !== -1 && lastBrace !== -1 && lastBrace >= firstBrace) {
-    clean = clean.substring(firstBrace, lastBrace + 1);
-  }
-
-  return JSON.parse(clean);
+function cancelActiveRequest() {
+  activeRequestId++;
+  requestInFlight = false;
+  setLoading(false);
 }
 
 function setInputPanelCollapsed(collapsed, summary = '') {
   if (!dom.inputPanel) return;
-  if (currentModule && (currentModule.id === 'saved_lessons' || currentModule.id === 'pronunciador' || currentModule.id === 'chat')) {
+  if (currentModule?.fixedInputPanel) {
     dom.inputPanel.classList.remove('collapsed');
     if (dom.inputPanelToggle) dom.inputPanelToggle.classList.add('hidden');
     return;
@@ -225,7 +156,7 @@ function setupAuth() {
     if (user) {
       if (dom.authLoggedOut) dom.authLoggedOut.classList.add('hidden');
       if (dom.authLoggedIn) dom.authLoggedIn.classList.remove('hidden');
-      if (dom.userAvatar) dom.userAvatar.src = user.photoURL || 'logo.png';
+      if (dom.userAvatar) dom.userAvatar.src = user.photoURL || 'icon-192.png';
       if (dom.userName) dom.userName.textContent = user.displayName || user.email || 'Usuario';
 
       if (dom.cloudSyncStatus) {
@@ -236,76 +167,72 @@ function setupAuth() {
         `;
       }
 
-      // 1. Sincronizar en tiempo real las lecciones de la nube (sin resucitar borrados)
+      // Separar los datos locales por cuenta antes de sincronizar (evita mezclar cuentas en un dispositivo compartido)
+      if (!adoptLocalDataFor(user.uid)) {
+        if (dom.cloudSyncStatus) {
+          dom.cloudSyncStatus.classList.remove('syncing');
+          dom.cloudSyncStatus.innerHTML = `
+            <span class="material-symbols-outlined sync-icon">cloud_off</span>
+            <span class="sync-text">Sincronización desactivada</span>
+          `;
+        }
+        alert("No se pudieron separar los datos locales de otra cuenta (almacenamiento lleno). La sincronización queda desactivada en esta sesión para no mezclar datos entre cuentas.");
+        return;
+      }
+      refreshLocalDataViews();
+
+      // 1. Sincronizar en tiempo real las lecciones de la nube (sin perder pendientes ni resucitar borrados)
       if (unsubscribeCloudSync) unsubscribeCloudSync();
-      let isInitialLessonsSync = true;
+      let lessonsUploadDone = false;
       const lessonsSyncedKey = `syncedLessonIds_${user.uid}`;
-      unsubscribeCloudSync = subscribeToCloudLessons(user.uid, (cloudLessons) => {
-        if (cloudLessons && Array.isArray(cloudLessons)) {
-          let finalLessons = [...cloudLessons];
+      unsubscribeCloudSync = subscribeToCloudLessons(user.uid, (syncSnapshot) => {
+        const { finalItems, toUpload } = reconcileWithCloud(
+          syncSnapshot,
+          getSavedLessons(),
+          lessonsSyncedKey,
+          (cloud, local) => cloud.content === local.content
+        );
 
-          if (isInitialLessonsSync) {
-            isInitialLessonsSync = false;
-            const previouslySynced = getSyncedIds(lessonsSyncedKey);
-            const localLessons = getSavedLessons();
+        // Subir lo nuevo de este dispositivo una vez por sesión, con datos del servidor (no de caché)
+        if (!syncSnapshot.fromCache && !lessonsUploadDone) {
+          lessonsUploadDone = true;
+          toUpload.forEach(lesson => uploadLesson(user.uid, lesson));
+        }
 
-            // Subir solo lecciones locales realmente nuevas (no eliminadas en otro dispositivo)
-            localLessons.forEach(local => {
-              const existsInCloud = cloudLessons.some(c => c.id === local.id || c.content === local.content);
-              if (!existsInCloud && !previouslySynced.has(local.id)) {
-                finalLessons.push(local);
-                saveLessonToCloud(user.uid, local).catch(console.error);
-              }
-            });
-          }
-
-          localStorage.setItem('savedLessons', JSON.stringify(finalLessons));
-          setSyncedIds(lessonsSyncedKey, new Set(finalLessons.map(l => l.id)));
-
+        const serialized = JSON.stringify(finalItems);
+        if (serialized !== localStorage.getItem(LESSONS_KEY)) {
+          localStorage.setItem(LESSONS_KEY, serialized);
           if (currentModule && currentModule.id === 'saved_lessons') {
             renderSavedLessonsView();
           }
         }
       });
 
-      // 2. Sincronizar en tiempo real el vocabulario del diccionario (sin resucitar borrados)
+      // 2. Sincronizar en tiempo real el vocabulario del diccionario
       if (unsubscribeDictSync) unsubscribeDictSync();
-      let isInitialDictSync = true;
+      let dictUploadDone = false;
       const dictSyncedKey = `syncedDictIds_${user.uid}`;
-      unsubscribeDictSync = subscribeToCloudDictionary(user.uid, (cloudWords) => {
-        if (cloudWords && Array.isArray(cloudWords)) {
-          let finalWords = [...cloudWords];
+      unsubscribeDictSync = subscribeToCloudDictionary(user.uid, (syncSnapshot) => {
+        const { finalItems, toUpload } = reconcileWithCloud(
+          syncSnapshot,
+          getSavedDictionaryWords(),
+          dictSyncedKey
+        );
 
-          if (isInitialDictSync) {
-            isInitialDictSync = false;
-            const previouslySynced = getSyncedIds(dictSyncedKey);
-            const localWords = getSavedDictionaryWords();
+        if (!syncSnapshot.fromCache && !dictUploadDone) {
+          dictUploadDone = true;
+          toUpload.forEach(word => uploadDictionaryWord(user.uid, word));
+        }
 
-            // Subir solo palabras locales realmente nuevas (no eliminadas en otro dispositivo)
-            localWords.forEach(localW => {
-              const existsInCloud = cloudWords.some(c => c.id === localW.id);
-              if (!existsInCloud && !previouslySynced.has(localW.id)) {
-                finalWords.push(localW);
-                saveDictionaryWordToCloud(user.uid, localW).catch(console.error);
-              }
-            });
-          }
-
-          setSavedDictionaryWords(finalWords);
-          setSyncedIds(dictSyncedKey, new Set(finalWords.map(w => w.id)));
-
+        const serialized = JSON.stringify(finalItems);
+        if (serialized !== localStorage.getItem(DICT_KEY)) {
+          localStorage.setItem(DICT_KEY, serialized);
           if (currentModule && currentModule.id === 'diccionario') {
             renderDictionaryHistorySection(dom.dynamicInputs);
           }
           if (currentDictionaryWord) {
-            const updated = finalWords.find(w => w.id === currentDictionaryWord.id);
-            if (updated) {
-              currentDictionaryWord = updated;
-              updateFavoriteBtnUI();
-            } else {
-              currentDictionaryWord = null;
-              updateFavoriteBtnUI();
-            }
+            currentDictionaryWord = finalItems.find(w => w.id === currentDictionaryWord.id) || null;
+            updateFavoriteBtnUI();
           }
         }
 
@@ -329,8 +256,24 @@ function setupAuth() {
         unsubscribeDictSync();
         unsubscribeDictSync = null;
       }
+      // Apartar los datos de la cuenta que cerró sesión (no quedan visibles ni se suben a otra cuenta)
+      releaseLocalData();
+      refreshLocalDataViews();
     }
   });
+}
+
+// Vuelve a pintar las vistas que muestran datos locales tras cambiar de cuenta
+function refreshLocalDataViews() {
+  if (currentDictionaryWord && !getSavedDictionaryWords().some(w => w.id === currentDictionaryWord.id)) {
+    currentDictionaryWord = null;
+    updateFavoriteBtnUI();
+  }
+  if (currentModule && currentModule.id === 'saved_lessons') {
+    renderSavedLessonsView();
+  } else if (currentModule && currentModule.id === 'diccionario') {
+    renderDictionaryHistorySection(dom.dynamicInputs);
+  }
 }
 
 function renderNav() {
@@ -388,12 +331,13 @@ function selectModule(id) {
   if (dom.exportHtmlBtn) dom.exportHtmlBtn.classList.add('hidden');
   if (dom.favoriteBtn) dom.favoriteBtn.classList.add('hidden');
   currentDictionaryWord = null;
-  currentLoadedLessonModule = null;
+  currentLoadedLesson = null;
   setInputPanelCollapsed(false);
   if (dom.inputPanelToggle) dom.inputPanelToggle.classList.add('hidden');
   currentResponseText = '';
   chatHistory = [];
   chatSessionId++;
+  cancelActiveRequest();
 
   // Render Inputs
   renderInputs(currentModule.inputs);
@@ -542,7 +486,10 @@ function renderInputs(inputs) {
 function setupEvents() {
   dom.form.addEventListener('submit', async (e) => {
     e.preventDefault();
-    
+
+    // Evitar envíos dobles (Ctrl+Enter usa requestSubmit(), que ignora el botón deshabilitado)
+    if (requestInFlight) return;
+
     const formData = new FormData(dom.form);
     const data = Object.fromEntries(formData.entries());
     
@@ -560,62 +507,71 @@ function setupEvents() {
     // Guardar la key al usarla
     localStorage.setItem('geminiApiKey', apiKey);
 
-    // --- LÓGICA DE GROUNDING (CEFR) solo para módulos que lo usan ---
-    if (data.input_nivel && ['chat', 'lectura', 'dialogo'].includes(currentModule.id)) {
-        try {
-            const levelFileUrl = `./data/levels/Niveau_${data.input_nivel}.md`;
-            const response = await fetch(levelFileUrl);
-            if (response.ok) {
-                data.level_context = await response.text();
-            } else {
-                console.warn(`No se pudo cargar el archivo de nivel: ${levelFileUrl}`);
-            }
-        } catch (e) {
-            console.error("Error al cargar el archivo de nivel:", e);
-        }
-    }
-    // ----------------------------------
+    // El módulo y la petición se fijan al inicio: si el usuario cambia de módulo mientras se espera,
+    // isCurrent() pasa a ser false y el resultado se descarta.
+    const module = currentModule;
+    const requestId = ++activeRequestId;
+    const isCurrent = () => requestId === activeRequestId;
+    requestInFlight = true;
+    setLoading(true);
 
-    if (currentModule.id === 'chat') {
-        chatHistory = [];
-        currentChatLevel = data.input_nivel;
-        currentChatTopic = data.input_tema;
-        const sessionAtStart = ++chatSessionId;
-        
-        try {
-            setLoading(true);
-            const prompt = currentModule.generatePrompt(data);
-            const greeting = await generateContent(apiKey, prompt);
-            if (sessionAtStart !== chatSessionId || currentModule.id !== 'chat') return;
-            
-            chatHistory.push({ role: 'AI', text: greeting });
-            renderChatInterface(apiKey);
-        } catch (error) {
-            if (sessionAtStart !== chatSessionId) return;
-            dom.outputContent.innerHTML = `<div class="error-message">Error: ${escapeHtml(error.message)}</div>`;
-        } finally {
-            if (sessionAtStart === chatSessionId) {
-                setLoading(false);
-            }
-        }
-        return;
+    try {
+      // --- LÓGICA DE GROUNDING (CEFR) solo para módulos que lo usan ---
+      if (data.input_nivel && module.usesLevelGuide) {
+          try {
+              const levelFileUrl = `./data/levels/Niveau_${data.input_nivel}.md`;
+              const response = await fetch(levelFileUrl);
+              if (response.ok) {
+                  data.level_context = await response.text();
+              } else {
+                  console.warn(`No se pudo cargar el archivo de nivel: ${levelFileUrl}`);
+              }
+          } catch (e) {
+              console.error("Error al cargar el archivo de nivel:", e);
+          }
+          if (!isCurrent()) return;
+      }
+      // ----------------------------------
+
+      if (module.id === 'chat') {
+          chatHistory = [];
+          currentChatLevel = data.input_nivel;
+          currentChatTopic = data.input_tema;
+          // Invalida los mensajes en curso del chat anterior (ver sendChatMessage)
+          chatSessionId++;
+          
+          try {
+              const prompt = module.generatePrompt(data);
+              const greeting = await generateContent(apiKey, prompt);
+              if (!isCurrent()) return;
+              
+              chatHistory.push({ role: 'AI', text: greeting });
+              renderChatInterface(apiKey);
+          } catch (error) {
+              if (!isCurrent()) return;
+              dom.outputContent.innerHTML = `<div class="error-message">Error: ${escapeHtml(error.message)}</div>`;
+          }
+          return;
+      }
+      
+      const prompt = module.generatePrompt(data);
+      
+      // Auto-generar título basado en el input más relevante del módulo
+      const verboTitle = data.input_verbo
+        ? `${data.input_verbo}${data.input_tiempo ? ` — ${data.input_tiempo}` : ''}`
+        : '';
+      const rawTitle = verboTitle || data.input_palabra || data.input_tema || data.input_lista || data.input_frases || data.input_regla || data.input_estudio || data.input_texto || module.title;
+      const lessonTitle = (rawTitle.length > 35 && rawTitle !== module.title)
+        ? rawTitle.substring(0, 35) + '...'
+        : rawTitle;
+      
+      await executePrompt(apiKey, prompt, module, isCurrent, lessonTitle);
+    } finally {
+      if (isCurrent()) {
+        requestInFlight = false;
+        setLoading(false);
+      }
     }
-    
-    const prompt = currentModule.generatePrompt(data);
-    currentLoadedLessonModule = null;
-    
-    // Auto-generar título basado en el input más relevante del módulo
-    const verboTitle = data.input_verbo
-      ? `${data.input_verbo}${data.input_tiempo ? ` — ${data.input_tiempo}` : ''}`
-      : '';
-    let rawTitle = verboTitle || data.input_palabra || data.input_tema || data.input_lista || data.input_frases || data.input_regla || data.input_estudio || data.input_texto || currentModule.title;
-    if (rawTitle.length > 35 && rawTitle !== currentModule.title) {
-        currentLessonTitle = rawTitle.substring(0, 35) + '...';
-    } else {
-        currentLessonTitle = rawTitle;
-    }
-    
-    await executePrompt(apiKey, prompt);
   });
   
   // Mobile Menu & Backdrop
@@ -657,7 +613,7 @@ function setupEvents() {
     btn.addEventListener('click', () => {
       speedButtons.forEach(b => b.classList.remove('active'));
       btn.classList.add('active');
-      currentAudioRate = parseFloat(btn.dataset.rate) || 0.9;
+      setAudioRate(parseFloat(btn.dataset.rate) || 0.9);
     });
   });
 
@@ -678,15 +634,18 @@ function setupEvents() {
   });
 }
 
-async function executePrompt(apiKey, prompt) {
+// `module` e `isCurrent` vienen del envío del formulario: el estado global (módulo actual,
+// texto de respuesta, título) solo se modifica si la petición sigue vigente al llegar la respuesta.
+async function executePrompt(apiKey, prompt, module, isCurrent, lessonTitle) {
   try {
-    setLoading(true);
-    
-    const responseText = await generateContent(apiKey, prompt);
+    const responseText = await generateContent(apiKey, prompt, { responseMimeType: module.responseMimeType });
+    if (!isCurrent()) return;
+
     currentResponseText = responseText;
+    currentLessonTitle = lessonTitle;
+    currentLoadedLesson = null;
     
-    // Check if marked is loaded globally
-    if (currentModule.id === 'diccionario') {
+    if (module.id === 'diccionario') {
       try {
         const data = cleanAndParseJSON(responseText);
         currentResponseText = JSON.stringify(data, null, 2);
@@ -701,15 +660,11 @@ async function executePrompt(apiKey, prompt) {
       } catch (e) {
         dom.outputContent.innerHTML = `<div class="error-message">Error parseando respuesta: ${escapeHtml(e.message)}</div>`;
       }
-    } else if (typeof marked !== 'undefined') {
-      if (currentModule.id === 'lectura' || currentModule.id === 'dialogo' || currentModule.id === 'analizador') {
-        dom.outputContent.innerHTML = renderLecturaLayout(responseText, currentModule.id);
-      } else {
-        const html = processFrenchText(marked.parse(preprocessMarkdown(responseText)));
-        dom.outputContent.innerHTML = sanitizeHtml(html);
-      }
+    } else if (module.layout === 'lectura') {
+      dom.outputContent.innerHTML = renderLecturaLayout(responseText, module.id);
     } else {
-      dom.outputContent.innerHTML = `<pre style="white-space: pre-wrap;">${escapeHtml(responseText)}</pre>`;
+      const html = processFrenchText(marked.parse(preprocessMarkdown(responseText)));
+      dom.outputContent.innerHTML = sanitizeHtml(html);
     }
 
     // Activar botones
@@ -723,14 +678,14 @@ async function executePrompt(apiKey, prompt) {
     setInputPanelCollapsed(true, userText);
 
   } catch (error) {
+    if (!isCurrent()) return;
     const errorMsg = error?.message || 'Error desconocido';
     let modelsInfoHtml = '';
 
-    // Si el error es de modelo no encontrado, intentamos listar los modelos disponibles para ayudar al usuario
-    if (errorMsg.includes("is not found") || errorMsg.includes("not supported")) {
+    // Si ningún modelo existe para esta API Key (404), listar los disponibles para ayudar al usuario
+    if (error?.status === 404) {
         try {
-            const listUrl = `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(apiKey)}`;
-            const listRes = await fetch(listUrl);
+            const listRes = await geminiFetch(apiKey, 'models', {}, 15000);
             const listData = await listRes.json();
 
             if (listData.models) {
@@ -746,11 +701,10 @@ async function executePrompt(apiKey, prompt) {
         } catch(e) {
             console.error("Error fetching models:", e);
         }
+        if (!isCurrent()) return;
     }
 
     dom.outputContent.innerHTML = `<div style="color: var(--error-text);"><strong>Error:</strong> ${escapeHtml(errorMsg)}${modelsInfoHtml}</div>`;
-  } finally {
-    setLoading(false);
   }
 }
 
@@ -770,21 +724,6 @@ function setLoading(isLoading) {
 // GESTIÓN DEL DICCIONARIO Y HISTORIAL
 // ==========================================
 
-function getSavedDictionaryWords() {
-  try {
-    const saved = localStorage.getItem('savedDictionaryWords');
-    const parsed = saved ? JSON.parse(saved) : [];
-    return Array.isArray(parsed) ? parsed : [];
-  } catch (e) {
-    console.error("Error leyendo savedDictionaryWords de localStorage:", e);
-    return [];
-  }
-}
-
-function setSavedDictionaryWords(words) {
-  localStorage.setItem('savedDictionaryWords', JSON.stringify(words));
-}
-
 function saveDictionaryWord(dictData, isFavorite = false) {
   if (!dictData) return null;
   let parsed = dictData;
@@ -801,7 +740,7 @@ function saveDictionaryWord(dictData, isFavorite = false) {
   const word = rawWord.toLowerCase();
   if (!word) return null;
 
-  const id = word.replace(/[^a-z0-9àâäéèêëîïôöùûüçñ_-]/gi, '_');
+  const id = makeDictionaryId(word);
   const words = getSavedDictionaryWords();
   const existingIdx = words.findIndex(w => w.id === id || (w.entrada_original && cleanDictText(w.entrada_original).toLowerCase() === word));
 
@@ -822,14 +761,9 @@ function saveDictionaryWord(dictData, isFavorite = false) {
 
   setSavedDictionaryWords(words);
 
+  // El id se marca como sincronizado solo cuando el servidor confirma la escritura (ver reconcileWithCloud)
   if (currentUser) {
-    const dictSyncedKey = `syncedDictIds_${currentUser.uid}`;
-    const synced = getSyncedIds(dictSyncedKey);
-    synced.add(wordItem.id);
-    setSyncedIds(dictSyncedKey, synced);
-    saveDictionaryWordToCloud(currentUser.uid, wordItem).catch(e => {
-      console.error("Error guardando palabra en Firestore:", e);
-    });
+    uploadDictionaryWord(currentUser.uid, wordItem);
   }
 
   return wordItem;
@@ -868,10 +802,9 @@ function toggleDictionaryFavorite(wordId, newStatus) {
     item.updatedAt = new Date().toISOString();
     setSavedDictionaryWords(words);
 
+    // Se escribe el documento completo: funciona aunque aún no exista en la nube
     if (currentUser) {
-      toggleDictionaryFavoriteInCloud(currentUser.uid, wordId, item.isFavorite).catch(e => {
-        console.error("Error actualizando favorito en Firestore:", e);
-      });
+      uploadDictionaryWord(currentUser.uid, item);
     }
   }
 }
@@ -933,24 +866,22 @@ function renderDictionaryHistorySection(container) {
   chipsDiv.className = 'dict-history-chips';
 
   words.forEach(item => {
+    const label = item.entrada_original || item.palabra_raiz;
     const chip = document.createElement('div');
     chip.className = `dict-chip ${item.isFavorite ? 'favorite' : ''}`;
-    chip.title = `Ver detalles de: ${item.entrada_original || item.palabra_raiz}`;
-    
+
+    // Dos botones reales: se puede llegar a ambos con el teclado (Tab) y activarlos con Enter
     chip.innerHTML = `
-      <span class="material-symbols-outlined dict-chip-star">${item.isFavorite ? 'star' : 'bookmark_border'}</span>
-      <span>${escapeHtml(item.entrada_original || item.palabra_raiz)}</span>
-      <span class="material-symbols-outlined dict-chip-delete" title="Eliminar del historial">close</span>
+      <button type="button" class="dict-chip-open" title="${escapeHtml(`Ver detalles de: ${label}`)}">
+        <span class="material-symbols-outlined dict-chip-star">${item.isFavorite ? 'star' : 'bookmark_border'}</span>
+        <span>${escapeHtml(label)}</span>
+      </button>
+      <button type="button" class="material-symbols-outlined dict-chip-delete" title="Eliminar del historial"
+        aria-label="${escapeHtml(`Eliminar ${label} del historial`)}">close</button>
     `;
 
-    chip.addEventListener('click', (e) => {
-      if (e.target.classList.contains('dict-chip-delete') || e.target.parentElement.classList.contains('dict-chip-delete')) {
-        e.stopPropagation();
-        deleteDictionaryWord(item.id);
-        return;
-      }
-      displaySavedDictionaryWord(item);
-    });
+    chip.querySelector('.dict-chip-open').addEventListener('click', () => displaySavedDictionaryWord(item));
+    chip.querySelector('.dict-chip-delete').addEventListener('click', () => deleteDictionaryWord(item.id));
 
     chipsDiv.appendChild(chip);
   });
@@ -985,17 +916,6 @@ function displaySavedDictionaryWord(item) {
 // GESTIÓN DE LECCIONES GENERALES
 // ==========================================
 
-function getSavedLessons() {
-    try {
-        const saved = localStorage.getItem('savedLessons');
-        const parsed = saved ? JSON.parse(saved) : [];
-        return Array.isArray(parsed) ? parsed : [];
-    } catch (e) {
-        console.error("Error leyendo savedLessons de localStorage:", e);
-        return [];
-    }
-}
-
 function saveCurrentLesson() {
     if(!currentResponseText) return;
     
@@ -1010,18 +930,16 @@ function saveCurrentLesson() {
         id: Date.now().toString(),
         title: currentLessonTitle,
         content: currentResponseText,
-        module: currentModule.title
+        module: currentModule.title,
+        moduleId: currentModule.id
     };
 
     lessons.push(newLesson);
-    localStorage.setItem('savedLessons', JSON.stringify(lessons));
+    localStorage.setItem(LESSONS_KEY, JSON.stringify(lessons));
     
+    // El id se marca como sincronizado solo cuando el servidor confirma la escritura (ver reconcileWithCloud)
     if (currentUser) {
-        const lessonsSyncedKey = `syncedLessonIds_${currentUser.uid}`;
-        const synced = getSyncedIds(lessonsSyncedKey);
-        synced.add(newLesson.id);
-        setSyncedIds(lessonsSyncedKey, synced);
-        saveLessonToCloud(currentUser.uid, newLesson).catch(e => console.error("Error guardando en nube:", e));
+        uploadLesson(currentUser.uid, newLesson);
     }
     
     if(currentModule.id === 'saved_lessons') renderSavedLessonsView();
@@ -1041,13 +959,14 @@ function renderSavedLessonsView(selectedModuleFilter = null) {
     
     if (!selectedModuleFilter) {
         // --- VISTA DE CARPETAS ---
-        const modulesWithLessons = [...new Set(lessons.map(l => l.module || 'General'))];
+        const modulesWithLessons = [...new Set(lessons.map(lessonFolderName))];
         
         modulesWithLessons.forEach(modName => {
-            const count = lessons.filter(l => (l.module || 'General') === modName).length;
+            const count = lessons.filter(l => lessonFolderName(l) === modName).length;
             
             const folder = document.createElement('div');
             folder.className = 'saved-folder';
+            makeKeyboardButton(folder);
             
             folder.innerHTML = `
                 <div class="saved-folder-info">
@@ -1068,11 +987,12 @@ function renderSavedLessonsView(selectedModuleFilter = null) {
         backBtn.addEventListener('click', () => renderSavedLessonsView(null));
         dom.dynamicInputs.appendChild(backBtn);
         
-        const filtered = lessons.filter(l => (l.module || 'General') === selectedModuleFilter);
+        const filtered = lessons.filter(l => lessonFolderName(l) === selectedModuleFilter);
         
         filtered.forEach(lesson => {
             const card = document.createElement('div');
             card.className = 'saved-card';
+            makeKeyboardButton(card);
             
             const info = document.createElement('div');
             const parsedDate = parseInt(lesson.id, 10);
@@ -1100,12 +1020,15 @@ function renderSavedLessonsView(selectedModuleFilter = null) {
 
 function loadLesson(lesson) {
     currentResponseText = lesson.content;
-    currentLessonTitle = lesson.title || lesson.module || 'Lección guardada';
-    currentLoadedLessonModule = lesson.module || null;
+    currentLessonTitle = lesson.title || lessonFolderName(lesson) || 'Lección guardada';
+    currentLoadedLesson = lesson;
     currentDictionaryWord = null;
     updateFavoriteBtnUI();
     
-    const isDict = lesson.module === 'Diccionario' || lesson.module === 'diccionario' || (lesson.content && lesson.content.trim().startsWith('{') && lesson.content.includes('"palabra_raiz"'));
+    const moduleId = resolveLessonModuleId(lesson);
+    // Si no se conoce el módulo, se reconoce el diccionario por la forma de su JSON
+    const isDict = moduleId === 'diccionario'
+      || (!moduleId && lesson.content && lesson.content.trim().startsWith('{') && lesson.content.includes('"palabra_raiz"'));
 
     if (isDict) {
       try {
@@ -1127,21 +1050,16 @@ function loadLesson(lesson) {
         console.error("Error al cargar lección de diccionario:", e, lesson.content);
         dom.outputContent.innerHTML = `<div class="error-message">Error cargando palabra: ${escapeHtml(e.message)}</div>`;
       }
-    } else if (typeof marked !== 'undefined') {
-      if (lesson.module === 'Práctica de Lectura' || lesson.module === 'Práctica de Diálogo' || lesson.module === 'Analizador de Texto') {
-        const modType = lesson.module === 'Práctica de Diálogo' ? 'dialogo' : (lesson.module === 'Analizador de Texto' ? 'analizador' : 'lectura');
-        dom.outputContent.innerHTML = renderLecturaLayout(lesson.content, modType);
-      } else if (lesson.module === 'Pronunciador' || lesson.module === 'Pronunciador y Fonética') {
-        selectModule('pronunciador');
-        const cleanText = lesson.content.replace(/<[^>]*>/g, '').trim();
-        renderPronunciadorView(cleanText);
-        return;
-      } else {
-        const html = marked.parse(preprocessMarkdown(lesson.content));
-        dom.outputContent.innerHTML = sanitizeHtml(processFrenchText(html));
-      }
+    } else if (findModule(moduleId)?.layout === 'lectura') {
+      dom.outputContent.innerHTML = renderLecturaLayout(lesson.content, moduleId);
+    } else if (moduleId === 'pronunciador') {
+      selectModule('pronunciador');
+      const cleanText = lesson.content.replace(/<[^>]*>/g, '').trim();
+      renderPronunciadorView(cleanText);
+      return;
     } else {
-      dom.outputContent.innerHTML = `<pre style="white-space: pre-wrap;">${escapeHtml(lesson.content)}</pre>`;
+      const html = marked.parse(preprocessMarkdown(lesson.content));
+      dom.outputContent.innerHTML = sanitizeHtml(processFrenchText(html));
     }
     
     dom.saveBtn.classList.add('hidden'); // Ya está guardada
@@ -1157,7 +1075,7 @@ function deleteLesson(id, selectedModuleFilter) {
     if(!confirm("¿Seguro que quieres borrar esta lección?")) return;
     let lessons = getSavedLessons();
     lessons = lessons.filter(l => l.id !== id);
-    localStorage.setItem('savedLessons', JSON.stringify(lessons));
+    localStorage.setItem(LESSONS_KEY, JSON.stringify(lessons));
     
     if (currentUser) {
         const lessonsSyncedKey = `syncedLessonIds_${currentUser.uid}`;
@@ -1174,7 +1092,7 @@ async function copyToClipboard() {
     if (!currentResponseText) return;
     
     let textToCopy = currentResponseText;
-    const isTraductor = (currentModule && currentModule.id === 'traductor') || currentLoadedLessonModule === 'Traductor';
+    const isTraductor = (currentModule && currentModule.id === 'traductor') || resolveLessonModuleId(currentLoadedLesson) === 'traductor';
     
     if (isTraductor) {
         const parts = currentResponseText.split('###');
@@ -1196,407 +1114,10 @@ async function copyToClipboard() {
     }
 }
 
-// --- EXPORTAR A HTML INTERACTIVO CON AUDIO (UNIVERSAL PARA TODAS LAS SECCIONES) ---
-function exportDirectHTML(lessonTitle, moduleTitle, contentHtml, triggerBtn = null) {
-    const exportDate = new Date().toLocaleDateString('es-ES', { year: 'numeric', month: 'long', day: 'numeric' });
-    const safeContentHtml = sanitizeHtml(contentHtml, ['type']).replace(/<\/script/gi, '<\\/script');
-
-    const fullHtml = `<!DOCTYPE html>
-<html lang="es">
-<head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>${escapeHtml(lessonTitle)} - Profesor de Francés IA</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200" />
-  <style>
-    :root {
-      --md-sys-color-primary: #65558F;
-      --md-sys-color-on-primary: #FFFFFF;
-      --md-sys-color-primary-container: #EADDFF;
-      --md-sys-color-on-primary-container: #21005E;
-      --md-sys-color-background: #FEF7FF;
-      --md-sys-color-surface: #FFFFFF;
-      --md-sys-color-surface-container-low: #F7F2FA;
-      --md-sys-color-surface-container: #F3EDF7;
-      --md-sys-color-surface-container-high: #ECE6F0;
-      --md-sys-color-outline-variant: #CAC4D0;
-      --text-primary: #1D1B20;
-      --text-secondary: #49454F;
-      --font-family: 'Outfit', system-ui, -apple-system, sans-serif;
-    }
-    * { box-sizing: border-box; margin: 0; padding: 0; }
-    body {
-      font-family: var(--font-family);
-      background-color: var(--md-sys-color-background);
-      color: var(--text-primary);
-      line-height: 1.6;
-      padding: 1.5rem;
-      min-height: 100vh;
-    }
-    .container {
-      max-width: 900px;
-      margin: 0 auto;
-      background: var(--md-sys-color-surface);
-      border-radius: 24px;
-      padding: 2.5rem;
-      box-shadow: 0 4px 20px rgba(0,0,0,0.06);
-      border: 1px solid var(--md-sys-color-outline-variant);
-    }
-    .header {
-      display: flex;
-      flex-wrap: wrap;
-      justify-content: space-between;
-      align-items: center;
-      border-bottom: 2px solid var(--md-sys-color-surface-container);
-      padding-bottom: 1.25rem;
-      margin-bottom: 1.75rem;
-      gap: 1rem;
-    }
-    .badge {
-      display: inline-flex;
-      align-items: center;
-      gap: 0.4rem;
-      background: var(--md-sys-color-primary-container);
-      color: var(--md-sys-color-on-primary-container);
-      padding: 0.35rem 0.85rem;
-      border-radius: 9999px;
-      font-weight: 600;
-      font-size: 0.85rem;
-    }
-    .title-area h1 {
-      font-size: 1.85rem;
-      color: var(--text-primary);
-      margin-top: 0.4rem;
-    }
-    .meta-date {
-      font-size: 0.85rem;
-      color: var(--text-secondary);
-    }
-    .speed-controls {
-      display: flex;
-      align-items: center;
-      gap: 0.4rem;
-      background: var(--md-sys-color-surface-container);
-      padding: 0.35rem 0.6rem;
-      border-radius: 9999px;
-    }
-    .speed-label {
-      font-size: 0.85rem;
-      font-weight: 600;
-      color: var(--text-secondary);
-      display: inline-flex;
-      align-items: center;
-      gap: 0.2rem;
-      margin-right: 0.2rem;
-    }
-    .btn-speed {
-      background: transparent;
-      border: none;
-      border-radius: 50%;
-      width: 32px;
-      height: 32px;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      cursor: pointer;
-      color: var(--text-secondary);
-      font-size: 0.85rem;
-      font-family: inherit;
-      transition: all 0.2s;
-    }
-    .btn-speed:hover { background: rgba(0,0,0,0.06); color: var(--text-primary); }
-    .btn-speed.active {
-      background: var(--md-sys-color-primary);
-      color: #fff;
-      font-weight: 600;
-    }
-    .instruction-banner {
-      background: var(--md-sys-color-surface-container);
-      border-radius: 12px;
-      padding: 0.75rem 1rem;
-      font-size: 0.88rem;
-      color: var(--text-secondary);
-      display: flex;
-      align-items: center;
-      gap: 0.5rem;
-      margin-bottom: 1.5rem;
-    }
-    .fr-word {
-      cursor: pointer;
-      transition: all 0.2s ease;
-      font-weight: 500;
-      color: #1D1B20;
-      background-color: #fef08a;
-      padding: 0.1rem 0.35rem;
-      border-radius: 6px;
-      display: inline-block;
-    }
-    .fr-word:hover { background-color: #fde68a; transform: scale(1.04); }
-    .fr-word.glosario-highlight { background-color: #e0e7ff; color: #3730a3; }
-    .fr-sentence-play {
-      cursor: pointer;
-      font-size: 1.15rem;
-      color: var(--text-secondary);
-      margin-left: 0.4rem;
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      vertical-align: middle;
-      transition: transform 0.15s, color 0.15s;
-    }
-    .fr-sentence-play:hover { color: var(--md-sys-color-primary); transform: scale(1.2); }
-    .quebec-note-title { color: #b45309; font-weight: 700; }
-    .hidden { display: none !important; }
-    .btn-toggle-trad {
-      background: var(--md-sys-color-surface-container);
-      border: 1px solid var(--md-sys-color-outline-variant);
-      padding: 0.35rem 0.75rem;
-      border-radius: 20px;
-      cursor: pointer;
-      font-family: inherit;
-      font-size: 0.85rem;
-      color: var(--text-secondary);
-      display: inline-flex;
-      align-items: center;
-      gap: 0.3rem;
-      margin-top: 0.5rem;
-    }
-    .btn-toggle-trad:hover { background: var(--md-sys-color-surface-container-high); color: var(--text-primary); }
-    .material-symbols-outlined {
-      font-family: 'Material Symbols Outlined';
-      font-weight: normal;
-      font-size: 20px;
-      vertical-align: middle;
-      display: inline-block;
-    }
-    /* Markdown typography */
-    .markdown-body h1, .markdown-body h2, .markdown-body h3, .markdown-body h4 {
-      color: var(--text-primary);
-      margin-top: 1.4rem;
-      margin-bottom: 0.6rem;
-      font-weight: 700;
-    }
-    .markdown-body h3 {
-      font-size: 1.25rem;
-      display: flex;
-      align-items: center;
-      gap: 0.4rem;
-      color: var(--md-sys-color-primary);
-      border-bottom: 1px solid var(--md-sys-color-surface-container-high);
-      padding-bottom: 0.4rem;
-    }
-    .markdown-body p { margin-bottom: 1rem; font-size: 1.05rem; }
-    .markdown-body ul, .markdown-body ol { margin-left: 1.5rem; margin-bottom: 1rem; }
-    .markdown-body li { margin-bottom: 0.5rem; font-size: 1.02rem; }
-    .markdown-body strong { color: var(--text-primary); font-weight: 600; }
-    .markdown-body blockquote {
-      border-left: 4px solid var(--md-sys-color-primary);
-      padding: 0.6rem 1rem;
-      background: var(--md-sys-color-surface-container);
-      border-radius: 0 12px 12px 0;
-      margin: 1rem 0;
-    }
-    .markdown-body table {
-      width: 100%;
-      border-collapse: collapse;
-      margin: 1.2rem 0;
-      border-radius: 12px;
-      overflow: hidden;
-    }
-    .markdown-body th, .markdown-body td {
-      border: 1px solid var(--md-sys-color-outline-variant);
-      padding: 0.75rem 1rem;
-      text-align: left;
-    }
-    .markdown-body th {
-      background: var(--md-sys-color-surface-container-high);
-      font-weight: 600;
-    }
-    /* Estilos diccionario */
-    .diccionario-result { margin-top: 0.5rem; }
-    .diccionario-header { border-bottom: 1px solid var(--md-sys-color-outline-variant); padding-bottom: 1rem; margin-bottom: 1.25rem; }
-    .diccionario-header h2 { font-size: 2rem; color: var(--text-primary); }
-    .dic-section { background: var(--md-sys-color-surface-container-low); border: 1px solid var(--md-sys-color-outline-variant); border-radius: 16px; padding: 1.25rem; margin-bottom: 1rem; }
-    .dic-section-title { font-weight: 700; color: var(--md-sys-color-primary); margin-bottom: 0.6rem; display: flex; align-items: center; gap: 0.4rem; }
-    /* Lectura y flashcards */
-    .lectura-container { display: flex; flex-direction: column; gap: 1.5rem; }
-    .lectura-paragraph-group { background: var(--md-sys-color-surface-container); padding: 1.25rem; border-radius: 16px; border: 1px solid var(--md-sys-color-outline-variant); }
-    .lectura-fr-p { font-size: 1.15rem; line-height: 1.8; margin-bottom: 0.75rem; }
-    .lectura-es-p { font-size: 1rem; color: var(--text-secondary); background: rgba(0,0,0,0.03); padding: 0.75rem; border-radius: 8px; margin-top: 0.5rem; }
-    .flashcard { perspective: 1000px; margin: 1rem 0; }
-    .flashcard-container { perspective: 1000px; width: 100%; max-width: 520px; height: 300px; margin: 1.5rem auto; }
-    .flashcard-container.flashcard-phrase-container { max-width: 520px; height: 260px; }
-    .flashcard-inner { position: relative; width: 100%; height: 100%; min-height: 180px; text-align: center; transition: transform 0.6s; transform-style: preserve-3d; cursor: pointer; }
-    .flashcard.flipped .flashcard-inner, .flashcard-container.flipped .flashcard-inner { transform: rotateY(180deg); }
-    .flashcard-front, .flashcard-back { position: absolute; top: 0; left: 0; width: 100%; height: 100%; backface-visibility: hidden; display: flex; flex-direction: column; align-items: center; justify-content: flex-start; padding: 1.4rem 1.5rem; border-radius: 16px; border: 1px solid var(--md-sys-color-outline-variant); background: var(--md-sys-color-surface-container); text-align: center; overflow-y: auto; overflow-x: hidden; }
-    .flashcard-front::before, .flashcard-front::after, .flashcard-back::before, .flashcard-back::after { content: ""; margin: auto; }
-    .flashcard-back { transform: rotateY(180deg); background: var(--md-sys-color-primary-container); color: var(--md-sys-color-on-primary-container); }
-    .flashcard-word { font-size: 2.1rem; font-weight: 700; margin-bottom: 0.5rem; color: var(--text-primary); word-break: break-word; }
-    .flashcard-phrase-es { font-size: 1.4rem; font-weight: 600; margin-bottom: 0.5rem; color: var(--text-primary); line-height: 1.45; word-break: break-word; }
-    .flashcard-phrase { font-size: 1.45rem; font-weight: 700; margin-bottom: 0.5rem; color: var(--text-primary); line-height: 1.45; word-break: break-word; }
-    .flashcard-pronunciation { font-size: 1.05rem; color: var(--text-secondary); font-style: italic; margin-bottom: 0.4rem; line-height: 1.3; }
-    .flashcard-context { font-size: 0.85rem; color: var(--md-sys-color-primary); font-weight: 600; margin-bottom: 0.4rem; }
-    .flashcard-translation { font-size: 1.35rem; font-weight: 600; margin-bottom: 0.7rem; color: var(--text-primary); line-height: 1.35; word-break: break-word; }
-    .flashcard-notes { font-size: 0.95rem; color: var(--text-secondary); line-height: 1.35; }
-    .flashcard-example { font-size: 0.98rem; color: var(--text-secondary); line-height: 1.5; width: 100%; word-break: break-word; }
-    .flashcard-hint { margin-top: 0.85rem; font-size: 0.85rem; color: var(--text-secondary); opacity: 0.6; }
-    /* Chat bubbles */
-    .chat-container { display: flex; flex-direction: column; gap: 1rem; margin-top: 0.5rem; }
-    .chat-messages { display: flex; flex-direction: column; gap: 1rem; }
-    .chat-bubble { max-width: 80%; padding: 1rem 1.25rem; border-radius: 18px; font-size: 1.05rem; line-height: 1.6; word-wrap: break-word; }
-    .chat-bubble.user { align-self: flex-end; background: var(--md-sys-color-primary); color: #fff; border-bottom-right-radius: 4px; margin-left: auto; }
-    .chat-bubble.ai { align-self: flex-start; background: var(--md-sys-color-surface-container); border: 1px solid var(--md-sys-color-outline-variant); border-bottom-left-radius: 4px; color: var(--text-primary); }
-    @media (max-width: 600px) {
-      body { padding: 0.75rem; }
-      .container { padding: 1.25rem; border-radius: 16px; }
-      .header { flex-direction: column; align-items: flex-start; }
-      .chat-bubble { max-width: 92%; }
-    }
-  </style>
-</head>
-<body>
-  <div class="container">
-    <div class="header">
-      <div class="title-area">
-        <span class="badge"><span class="material-symbols-outlined" style="font-size:16px;">school</span> ${escapeHtml(moduleTitle)}</span>
-        <h1>${escapeHtml(lessonTitle)}</h1>
-        <div class="meta-date">Generado el ${exportDate} • Profesor de Francés IA</div>
-      </div>
-      <div class="speed-controls" title="Velocidad del audio">
-        <span class="speed-label"><span class="material-symbols-outlined">volume_up</span> Audio:</span>
-        <button type="button" class="btn-speed" data-rate="0.7" title="Lento (0.7x)">0.7x</button>
-        <button type="button" class="btn-speed active" data-rate="0.9" title="Normal (0.9x)">0.9x</button>
-        <button type="button" class="btn-speed" data-rate="1.1" title="Rápido (1.1x)">1.1x</button>
-      </div>
-    </div>
-    
-    <div class="instruction-banner">
-      <span class="material-symbols-outlined" style="color:var(--md-sys-color-primary);">touch_app</span>
-      <span><strong>Audio interactivo:</strong> Haz clic sobre cualquier palabra resaltada en amarillo o sobre los altavoces para escuchar la pronunciación.</span>
-    </div>
-
-    <div class="markdown-body">
-      ${safeContentHtml}
-    </div>
-  </div>
-
-  <script>
-    let currentAudioRate = 0.9;
-
-    ${cleanFrenchWord.toString()}
-
-    function speakText(text) {
-      if (!window.speechSynthesis) return;
-      window.speechSynthesis.cancel();
-      const utterance = new SpeechSynthesisUtterance(text);
-      
-      const playVoice = () => {
-        const voices = window.speechSynthesis.getVoices();
-        const frVoices = voices.filter(v => v.lang.startsWith('fr'));
-        if (frVoices.length > 0) {
-          let bestVoice = frVoices.find(v => v.name.includes('Natural') || v.name.includes('Online') || v.name.includes('Google') || v.name.includes('Premium'));
-          if (!bestVoice) bestVoice = frVoices.find(v => v.lang.startsWith('fr-CA'));
-          if (!bestVoice) bestVoice = frVoices[0];
-          utterance.voice = bestVoice;
-          utterance.lang = bestVoice.lang;
-        } else {
-          utterance.lang = 'fr-CA';
-        }
-        utterance.rate = currentAudioRate;
-        window.speechSynthesis.speak(utterance);
-      };
-
-      if (window.speechSynthesis.getVoices().length === 0) {
-        window.speechSynthesis.onvoiceschanged = () => {
-          playVoice();
-          window.speechSynthesis.onvoiceschanged = null;
-        };
-      } else {
-        playVoice();
-      }
-    }
-
-    document.querySelectorAll('.btn-speed').forEach(btn => {
-      btn.addEventListener('click', (e) => {
-        document.querySelectorAll('.btn-speed').forEach(b => b.classList.remove('active'));
-        btn.classList.add('active');
-        currentAudioRate = parseFloat(btn.dataset.rate) || 0.9;
-      });
-    });
-
-    document.addEventListener('click', (e) => {
-      if (e.target.classList.contains('fr-word')) {
-        const word = cleanFrenchWord(e.target.textContent);
-        if (word) speakText(word);
-        e.stopPropagation();
-        return;
-      }
-      if (e.target.classList.contains('fr-sentence-play')) {
-        const parent = e.target.closest('.fr-click');
-        if (parent) {
-          const clone = parent.cloneNode(true);
-          const playIcon = clone.querySelector('.fr-sentence-play');
-          if (playIcon) playIcon.remove();
-          speakText(clone.innerText.trim());
-        }
-        e.stopPropagation();
-        return;
-      }
-      if (e.target.classList.contains('fr-click')) {
-        speakText(e.target.innerText.trim());
-        e.stopPropagation();
-        return;
-      }
-      const toggleBtn = e.target.closest('.btn-toggle-trad');
-      if (toggleBtn) {
-        const esDiv = toggleBtn.nextElementSibling;
-        if (esDiv && esDiv.classList.contains('lectura-es-p')) {
-          esDiv.classList.toggle('hidden');
-          const isHidden = esDiv.classList.contains('hidden');
-          toggleBtn.innerHTML = isHidden
-            ? '<span class="material-symbols-outlined">visibility</span> Ver traducción'
-            : '<span class="material-symbols-outlined">visibility_off</span> Ocultar traducción';
-        }
-        e.stopPropagation();
-        return;
-      }
-      const cardInner = e.target.closest('.flashcard-inner');
-      if (cardInner) {
-        cardInner.parentElement.classList.toggle('flipped');
-      }
-    });
-  </script>
-</body>
-</html>`;
-
-    const blob = new Blob([fullHtml], { type: 'text/html;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const downloadAnchor = document.createElement('a');
-    downloadAnchor.href = url;
-    
-    const rawCleanTitle = (lessonTitle || 'leccion')
-        .toLowerCase()
-        .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
-        .replace(/[^a-z0-9]+/g, '_')
-        .replace(/^_+|_+$/g, '')
-        .substring(0, 40);
-
-    downloadAnchor.download = `${rawCleanTitle || 'leccion'}_${new Date().toISOString().slice(0, 10)}.html`;
-    downloadAnchor.click();
-    URL.revokeObjectURL(url);
-
-    // Feedback visual
-    const btn = triggerBtn || dom.exportHtmlBtn;
-    showButtonFeedback(btn);
-}
-
 function exportToInteractiveHTML() {
     let contentHtml = '';
-    const moduleTitle = (currentModule && currentModule.id === 'saved_lessons' && currentLoadedLessonModule)
-        ? currentLoadedLessonModule
+    const moduleTitle = (currentModule && currentModule.id === 'saved_lessons' && currentLoadedLesson)
+        ? lessonFolderName(currentLoadedLesson)
         : (currentModule ? currentModule.title : 'Lección de Francés');
     let lessonTitle = currentLessonTitle || moduleTitle;
 
@@ -1671,10 +1192,13 @@ function importLessons(e) {
             const validImportedLessons = rawLessons
                 .filter(item => item && typeof item === 'object' && typeof item.title === 'string' && typeof item.content === 'string' && item.content.trim())
                 .map((item, idx) => ({
-                    id: (typeof item.id === 'string' && item.id.trim()) ? item.id.trim() : `${Date.now()}_${idx}`,
-                    title: item.title.trim() || 'Lección importada',
+                    // IDs con "/" u otros valores no válidos romperían la ruta del documento en Firestore
+                    id: (typeof item.id === 'string' && isValidDocId(item.id.trim(), 100)) ? item.id.trim() : `${Date.now()}_${idx}`,
+                    title: (item.title.trim() || 'Lección importada').substring(0, 500),
                     content: item.content,
-                    module: (typeof item.module === 'string' && item.module.trim()) ? item.module.trim() : 'General'
+                    module: ((typeof item.module === 'string' && item.module.trim()) ? item.module.trim() : 'General').substring(0, 150),
+                    // Respaldos antiguos no traen moduleId: se deduce del título
+                    moduleId: resolveLessonModuleId(item) || undefined
                 }));
 
             // 2. Validar y fusionar palabras del diccionario
@@ -1686,9 +1210,9 @@ function importLessons(e) {
                         : (typeof item.palabra_raiz === 'string' && item.palabra_raiz.trim() ? item.palabra_raiz.trim() : '');
                     const wordLower = rawWord.toLowerCase();
                     if (!wordLower) return null;
-                    const id = (typeof item.id === 'string' && item.id.trim())
+                    const id = (typeof item.id === 'string' && isValidDocId(item.id.trim(), 150))
                         ? item.id.trim()
-                        : wordLower.replace(/[^a-z0-9àâäéèêëîïôöùûüçñ_-]/gi, '_');
+                        : makeDictionaryId(wordLower);
                     return {
                         id,
                         entrada_original: rawWord,
@@ -1714,7 +1238,7 @@ function importLessons(e) {
                 }
             });
             if (newlyAddedLessons.length > 0) {
-                localStorage.setItem('savedLessons', JSON.stringify(mergedLessons));
+                localStorage.setItem(LESSONS_KEY, JSON.stringify(mergedLessons));
             }
 
             const existingDict = getSavedDictionaryWords();
@@ -1732,28 +1256,8 @@ function importLessons(e) {
 
             // Sincronizar los nuevos datos importados con Firebase si el usuario inició sesión
             if (currentUser) {
-                if (newlyAddedLessons.length > 0) {
-                    const lessonsSyncedKey = `syncedLessonIds_${currentUser.uid}`;
-                    const synced = getSyncedIds(lessonsSyncedKey);
-                    newlyAddedLessons.forEach(lesson => {
-                        synced.add(lesson.id);
-                        saveLessonToCloud(currentUser.uid, lesson).catch(err => {
-                            console.error("Error subiendo lección importada a Firestore:", err);
-                        });
-                    });
-                    setSyncedIds(lessonsSyncedKey, synced);
-                }
-                if (newlyAddedDict.length > 0) {
-                    const dictSyncedKey = `syncedDictIds_${currentUser.uid}`;
-                    const syncedDict = getSyncedIds(dictSyncedKey);
-                    newlyAddedDict.forEach(wordItem => {
-                        syncedDict.add(wordItem.id);
-                        saveDictionaryWordToCloud(currentUser.uid, wordItem).catch(err => {
-                            console.error("Error subiendo palabra importada a Firestore:", err);
-                        });
-                    });
-                    setSyncedIds(dictSyncedKey, syncedDict);
-                }
+                newlyAddedLessons.forEach(lesson => uploadLesson(currentUser.uid, lesson));
+                newlyAddedDict.forEach(wordItem => uploadDictionaryWord(currentUser.uid, wordItem));
             }
 
             alert(`¡Importación exitosa! Se añadieron ${newlyAddedLessons.length} lecciones y ${newlyAddedDict.length} palabras del diccionario.`);
@@ -1869,7 +1373,8 @@ function renderChatInterface(apiKey) {
     // Eventos del input
     btn.addEventListener('click', () => sendChatMessage(apiKey));
     input.addEventListener('keydown', (e) => {
-        if(e.key === 'Enter') {
+        // isComposing: no enviar mientras se confirma un carácter con un teclado IME
+        if (e.key === 'Enter' && !e.isComposing) {
             sendChatMessage(apiKey);
         }
     });
@@ -1957,460 +1462,6 @@ Por favor responde a mi último mensaje en francés de Quebec continuando el di�
     }
 }
 
-// --- HELPER AUDIO & PARSER FUNCTIONS ---
-function speakText(text, customRate = null) {
-    if (!window.speechSynthesis || !text) return;
-    window.speechSynthesis.cancel();
-    const utterance = new SpeechSynthesisUtterance(text);
-    const rate = typeof customRate === 'number'
-        ? customRate
-        : (typeof currentAudioRate !== 'undefined' ? currentAudioRate : 0.9);
-    
-    const playVoice = () => {
-        const voices = window.speechSynthesis.getVoices();
-        const frVoices = voices.filter(v => v.lang.startsWith('fr'));
-        
-        if (frVoices.length > 0) {
-            let bestVoice = frVoices.find(v => v.name.includes('Natural') || v.name.includes('Online') || v.name.includes('Google') || v.name.includes('Premium'));
-            if (!bestVoice) bestVoice = frVoices.find(v => v.lang.startsWith('fr-CA'));
-            if (!bestVoice) bestVoice = frVoices[0];
-            
-            utterance.voice = bestVoice;
-            utterance.lang = bestVoice.lang;
-        } else {
-            utterance.lang = 'fr-CA'; 
-        }
-        
-        utterance.rate = rate;
-        window.speechSynthesis.speak(utterance);
-    };
-
-    if (window.speechSynthesis.getVoices().length === 0) {
-        window.speechSynthesis.onvoiceschanged = () => {
-            playVoice();
-            window.speechSynthesis.onvoiceschanged = null;
-        };
-    } else {
-        playVoice();
-    }
-}
-window.speakText = speakText;
-
-function preprocessMarkdown(text) {
-    if (typeof text !== 'string') return '';
-    let result = text;
-    // Si la IA envolvió tarjetas 3D en bloques de código ```html ... ```, quitar las cercas para renderizarlas
-    result = result.replace(/```(?:html)?\s*\n?([\s\S]*?<div\s+class="flashcard-container[\s\S]*?)\n?\s*```/gi, '$1');
-    // Evitar que marked interprete líneas HTML indentadas (4+ espacios) de las tarjetas como bloques <pre><code>
-    if (result.includes('flashcard-container')) {
-        result = result.replace(/^[ \t]{2,}(<\/?(?:div|span|br|small)\b)/gim, '$1');
-    }
-    // Si la IA envolvió el span HTML en backticks de código, removemos los backticks para que se renderice como HTML vivo
-    result = result.replace(/`(<span\b[^>]*>.*?<\/span>)`/gi, '$1');
-    return result;
-}
-
-function processFrenchText(html) {
-    // Normalizar "Nota en Quebec" en una sola pasada sin anidar <strong>
-    html = html.replace(
-        /(?:<(?:strong|b|em|i)\b[^>]*>\s*)*(?:\*|_){0,2}\s*(?:🇨🇦|CA|ca)?\s*Nota (?:para|en|de|sobre) Quebec\s*(?:🇨🇦|CA|ca)?:?\s*(?:\*|_){0,2}(?:\s*<\/(?:strong|b|em|i)>)*\s*:?\s*/gi,
-        '<strong class="quebec-note-title">Nota en Quebec: </strong> '
-    );
-    
-    const tempDiv = document.createElement('div');
-    tempDiv.innerHTML = html;
-    
-    const clickElements = tempDiv.querySelectorAll('.fr-click');
-    clickElements.forEach(el => {
-        if (el.querySelector('.fr-word')) return; // Ya procesado
-        
-        const rawText = (el.textContent || '').trim();
-        if (!rawText) return;
-        const words = rawText.split(/\s+/);
-        
-        const newContent = words.map(w => `<span class="fr-word">${escapeHtml(w)}</span>`).join(' ');
-        
-        el.innerHTML = `${newContent} <span class="material-symbols-outlined fr-sentence-play" title="Reproducir frase completa">volume_up</span>`;
-    });
-    
-    return tempDiv.innerHTML;
-}
-
-// Elimina etiquetas HTML que el LLM haya incluido por error dentro de strings JSON del diccionario
-function cleanDictText(val) {
-    if (val == null) return '';
-    return String(val)
-        .replace(/<\/?span\b[^>]*>/gi, '')
-        .replace(/<\/?(?:strong|b|em|i)\b[^>]*>/gi, '')
-        .trim();
-}
-
-function renderDiccionarioHTML(data) {
-    if (!data || typeof data !== 'object') {
-        return `<div class="error-message">Respuesta de diccionario inválida.</div>`;
-    }
-
-    const esc = (v) => escapeHtml(cleanDictText(v));
-    let html = `<div class="diccionario-result">`;
-    
-    const rawOriginal = cleanDictText(data.entrada_original) || cleanDictText(data.palabra_raiz);
-    const rawRoot = cleanDictText(data.palabra_raiz) || rawOriginal;
-
-    const originalWord = rawOriginal.toLowerCase();
-    const rootWord = rawRoot.toLowerCase();
-    const fonetica = cleanDictText(data.fonetica_simplificada);
-
-    // Cabecera
-    html += `<div class="diccionario-header" style="margin-bottom: 20px; border-bottom: 1px solid var(--border-color); padding-bottom: 15px;">
-        <h2 style="margin: 0; color: var(--text-primary); font-size: 2.2rem; display: flex; align-items: center; gap: 0.5rem;">
-            <span class="fr-click">${escapeHtml(originalWord)}</span>
-        </h2>
-        ${fonetica ? `<div style="font-size: 1.1rem; color: var(--text-secondary); margin-top: 5px; margin-bottom: 12px;">
-            [${escapeHtml(fonetica)}]
-        </div>` : ''}
-        
-        <div style="font-size: 0.95rem; color: var(--text-secondary); display: flex; flex-direction: column; gap: 8px; margin-top: 15px;">
-            ${rootWord ? `<div><strong>Forma base:</strong> <span class="fr-click" style="font-weight: bold; color: var(--text-primary);">${escapeHtml(rootWord)}</span></div>` : ''}`;
-            
-    const verboRelClean = cleanDictText(data.verbo_relacionado);
-    if (verboRelClean) {
-        const verboRel = verboRelClean.toLowerCase();
-        if (verboRel !== 'n/a' && verboRel !== rootWord && verboRel !== originalWord) {
-            html += `<div><strong>Verbo raíz:</strong> <span class="fr-click" style="font-weight: bold; color: var(--text-primary);">${escapeHtml(verboRel)}</span></div>`;
-        }
-    }
-            
-    const generoClean = cleanDictText(data.genero_y_numero);
-    if (generoClean && generoClean.toLowerCase() !== 'n/a') {
-        html += `<div><strong>Género:</strong> ${escapeHtml(generoClean)}</div>`;
-    }
-
-    const formaInfo = cleanDictText(data.notas_gramaticales?.conjugacion_o_forma_original);
-    if (formaInfo && formaInfo.toLowerCase() !== 'n/a') {
-        html += `<div><strong>Forma analizada:</strong> ${escapeHtml(formaInfo)}</div>`;
-    }
-
-    // Sinónimos (soporta array, objeto o string)
-    const sinonimosData = data.sinonimos || data.sinonimo;
-    if (sinonimosData) {
-        let sinItems = '';
-        if (Array.isArray(sinonimosData)) {
-            sinItems = sinonimosData
-                .filter(s => {
-                    const fr = typeof s === 'string' ? cleanDictText(s) : cleanDictText(s?.frances);
-                    return fr && fr.toLowerCase() !== 'n/a';
-                })
-                .slice(0, 2)
-                .map(s => typeof s === 'string' 
-                    ? `<span class="fr-click" style="font-weight: bold; color: var(--text-primary);">${esc(s)}</span>`
-                    : `<span class="fr-click" style="font-weight: bold; color: var(--text-primary);">${esc(s.frances)}</span> ${cleanDictText(s.espanol) ? `<span style="color: var(--text-secondary); font-size: 0.9em;">(${esc(s.espanol)})</span>` : ''}`)
-                .join(', ');
-        } else if (typeof sinonimosData === 'object' && cleanDictText(sinonimosData.frances) && cleanDictText(sinonimosData.frances).toLowerCase() !== 'n/a') {
-            sinItems = `<span class="fr-click" style="font-weight: bold; color: var(--text-primary);">${esc(sinonimosData.frances)}</span> ${cleanDictText(sinonimosData.espanol) ? `<span style="color: var(--text-secondary); font-size: 0.9em;">(${esc(sinonimosData.espanol)})</span>` : ''}`;
-        } else if (typeof sinonimosData === 'string' && cleanDictText(sinonimosData) && cleanDictText(sinonimosData).toLowerCase() !== 'n/a') {
-            sinItems = `<span class="fr-click" style="font-weight: bold; color: var(--text-primary);">${esc(sinonimosData)}</span>`;
-        }
-        if (sinItems) {
-            html += `<div><strong>Sinónimos:</strong> ${sinItems}</div>`;
-        }
-    }
-    
-    // Antónimos (soporta objeto, array o string)
-    const antonimoData = data.antonimo || data.antonimos;
-    if (antonimoData) {
-        let antItems = '';
-        if (Array.isArray(antonimoData)) {
-            antItems = antonimoData
-                .filter(a => {
-                    const fr = typeof a === 'string' ? cleanDictText(a) : cleanDictText(a?.frances);
-                    return fr && fr.toLowerCase() !== 'n/a';
-                })
-                .map(a => typeof a === 'string'
-                    ? `<span class="fr-click" style="font-weight: bold; color: var(--text-primary);">${esc(a)}</span>`
-                    : `<span class="fr-click" style="font-weight: bold; color: var(--text-primary);">${esc(a.frances)}</span> ${cleanDictText(a.espanol) ? `<span style="color: var(--text-secondary); font-size: 0.9em;">(${esc(a.espanol)})</span>` : ''}`)
-                .join(', ');
-        } else if (typeof antonimoData === 'object' && cleanDictText(antonimoData.frances) && cleanDictText(antonimoData.frances).toLowerCase() !== 'n/a') {
-            antItems = `<span class="fr-click" style="font-weight: bold; color: var(--text-primary);">${esc(antonimoData.frances)}</span> ${cleanDictText(antonimoData.espanol) ? `<span style="color: var(--text-secondary); font-size: 0.9em;">(${esc(antonimoData.espanol)})</span>` : ''}`;
-        } else if (typeof antonimoData === 'string' && cleanDictText(antonimoData) && cleanDictText(antonimoData).toLowerCase() !== 'n/a') {
-            antItems = `<span class="fr-click" style="font-weight: bold; color: var(--text-primary);">${esc(antonimoData)}</span>`;
-        }
-        if (antItems) {
-            html += `<div><strong>Antónimo:</strong> ${antItems}</div>`;
-        }
-    }
-
-    html += `</div>
-    </div>`;
-
-    // Traducciones
-    if (Array.isArray(data.traducciones) && data.traducciones.length > 0) {
-        html += `<h3><span class="material-symbols-outlined" style="vertical-align: middle;">translate</span> Traducciones</h3><ul style="list-style-type: none; padding-left: 0;">`;
-        data.traducciones.forEach((trad, idx) => {
-            if (!trad) return;
-            const ejFr = cleanDictText(trad.ejemplo_frances);
-            const ejEs = cleanDictText(trad.ejemplo_espanol);
-            html += `<li style="margin-bottom: 15px; padding: 5px 0;">
-                <strong style="font-size: 1.2rem; color: var(--text-primary);">${idx + 1}. ${esc(trad.significado)}</strong>
-                ${ejFr ? `<div style="margin-top: 8px; padding-left: 10px; border-left: 2px solid var(--border-color); font-size: 1rem;"><span class="fr-click">${escapeHtml(ejFr)}</span>${ejEs ? `<br><span style="color: var(--text-secondary); font-size: 0.9em;">${escapeHtml(ejEs)}</span>` : ''}</div>` : ''}
-            </li>`;
-        });
-        html += `</ul>`;
-    }
-
-    // Notas y colocaciones
-    if (data.notas_gramaticales?.preposiciones && data.notas_gramaticales.preposiciones.length > 0) {
-        html += `<h3><span class="material-symbols-outlined" style="vertical-align: middle;">rule</span> Preposiciones</h3>
-            <ul style="list-style-type: none; padding-left: 0;">`;
-        const preps = Array.isArray(data.notas_gramaticales.preposiciones) ? data.notas_gramaticales.preposiciones : [ { frances: data.notas_gramaticales.preposiciones, espanol: "" } ];
-        preps.forEach(prep => {
-            if (typeof prep === 'string' && cleanDictText(prep)) {
-                html += `<li style="margin-bottom: 15px; padding: 5px 0;"><span class="fr-click">${esc(prep)}</span></li>`;
-            } else if (prep && cleanDictText(prep.frances)) {
-                const ejFr = cleanDictText(prep.ejemplo_frances);
-                const ejEs = cleanDictText(prep.ejemplo_espanol);
-                html += `<li style="margin-bottom: 15px; padding: 5px 0;">
-                    <div><strong class="fr-click" style="font-size: 1.1rem; color: var(--text-primary);">${esc(prep.frances)}</strong> ${cleanDictText(prep.espanol) ? `<span style="color: var(--text-secondary); font-size: 0.9em;">(${esc(prep.espanol)})</span>` : ''}</div>
-                    ${ejFr ? `<div style="margin-top: 8px; padding-left: 10px; border-left: 2px solid var(--border-color); font-size: 1rem;"><span class="fr-click">${escapeHtml(ejFr)}</span>${ejEs ? `<br><span style="color: var(--text-secondary); font-size: 0.9em;">${escapeHtml(ejEs)}</span>` : ''}</div>` : ''}
-                </li>`;
-            }
-        });
-        html += `</ul>`;
-    }
-    
-    if (Array.isArray(data.colocaciones) && data.colocaciones.length > 0) {
-        html += `<h3><span class="material-symbols-outlined" style="vertical-align: middle;">link</span> Colocaciones</h3>
-            <ul style="list-style-type: none; padding-left: 0;">`;
-        data.colocaciones.forEach(col => {
-            if (typeof col === 'string' && cleanDictText(col)) {
-                html += `<li style="margin-bottom: 15px; padding: 5px 0;"><span class="fr-click">${esc(col)}</span></li>`;
-            } else if (col && cleanDictText(col.frances)) {
-                const ejFr = cleanDictText(col.ejemplo_frances);
-                const ejEs = cleanDictText(col.ejemplo_espanol);
-                html += `<li style="margin-bottom: 15px; padding: 5px 0;">
-                    <div><strong class="fr-click" style="font-size: 1.1rem; color: var(--text-primary);">${esc(col.frances)}</strong> ${cleanDictText(col.espanol) ? `<span style="color: var(--text-secondary); font-size: 0.9em;">(${esc(col.espanol)})</span>` : ''}</div>
-                    ${ejFr ? `<div style="margin-top: 8px; padding-left: 10px; border-left: 2px solid var(--border-color); font-size: 1rem;"><span class="fr-click">${escapeHtml(ejFr)}</span>${ejEs ? `<br><span style="color: var(--text-secondary); font-size: 0.9em;">${escapeHtml(ejEs)}</span>` : ''}</div>` : ''}
-                </li>`;
-            }
-        });
-        html += `</ul>`;
-    }
-
-    // Diferencias regionales
-    const difReg = cleanDictText(data.diferencias_regionales);
-    if (difReg && difReg.toLowerCase() !== 'uso estándar' && difReg.toLowerCase() !== 'n/a') {
-        html += `<h3><span class="material-symbols-outlined" style="vertical-align: middle;">public</span> Diferencias Regionales</h3>
-        <div style="margin-bottom: 15px; padding: 5px 0;">
-            <p style="margin: 0; font-size: 1.05rem;">${escapeHtml(difReg)}</p>
-        </div>`;
-    }
-
-    // Micro-historia
-    const mhFr = cleanDictText(data.micro_historia?.frances);
-    const mhEs = cleanDictText(data.micro_historia?.espanol);
-    if (mhFr || mhEs) {
-        html += `<h3><span class="material-symbols-outlined" style="vertical-align: middle;">auto_stories</span> Micro-historia</h3>
-        <ul style="list-style-type: none; padding-left: 0;">
-            <li style="margin-bottom: 15px; padding: 5px 0;">
-                ${mhFr ? `<div style="font-size: 1.05rem; line-height: 1.6;"><span class="fr-click">${escapeHtml(mhFr)}</span></div>` : ''}
-                ${mhEs ? `<div style="color: var(--text-secondary); font-size: 0.95em; margin-top: 8px; padding-top: 8px; border-top: 1px dashed var(--border-color);">${escapeHtml(mhEs)}</div>` : ''}
-            </li>
-        </ul>`;
-    }
-
-    html += `</div>`;
-    return html;
-}
-
-function renderLecturaLayout(text, moduleType = 'lectura') {
-    const lines = text.split('\n');
-    let frenchLines = [];
-    let spanishLines = [];
-    let explicacionLines = [];
-    let nivelLines = [];
-    
-    let currentSection = ''; // 'fr', 'es', 'explicacion', 'nivel'
-    
-    for (let line of lines) {
-        const trimmedLine = line.trim();
-        const isHeadingLine = /^#{1,4}\s+/.test(trimmedLine) || (/^\*\*[^*]+\*\*:?$/.test(trimmedLine) && trimmedLine.length < 100);
-        const lowerLine = trimmedLine.toLowerCase();
-
-        if (isHeadingLine) {
-            if (currentSection !== 'nivel' && (lowerLine.includes('nivel detectado') || lowerLine.includes('nivel cefr') || lowerLine.includes('evaluación del nivel') || lowerLine.includes('evaluacion del nivel'))) {
-                currentSection = 'nivel';
-                continue;
-            } else if (currentSection !== 'fr' && (lowerLine.includes('texto en francés') || lowerLine.includes('texto en frances') || lowerLine.includes('diálogo en francés') || lowerLine.includes('dialogo en frances'))) {
-                currentSection = 'fr';
-                continue;
-            } else if (currentSection !== 'es' && (lowerLine.includes('traducción al español') || lowerLine.includes('traduccion al espanol') || (lowerLine.includes('traducción') && !lowerLine.includes('ejemplo')))) {
-                currentSection = 'es';
-                continue;
-            } else if (currentSection !== 'explicacion' && (lowerLine.includes('glosario') || lowerLine.includes('explicación de la lectura') || lowerLine.includes('explicacion de la lectura') || lowerLine.includes('explicación del diálogo') || lowerLine.includes('explicacion del dialogo') || lowerLine.includes('explicación del texto') || lowerLine.includes('explicacion del texto'))) {
-                currentSection = 'explicacion';
-                continue;
-            }
-        }
-        
-        if (currentSection === 'nivel') {
-            nivelLines.push(line);
-        } else if (currentSection === 'fr') {
-            frenchLines.push(line);
-        } else if (currentSection === 'es') {
-            spanishLines.push(line);
-        } else if (currentSection === 'explicacion') {
-            explicacionLines.push(line);
-        }
-    }
-    
-    if (frenchLines.length === 0 && spanishLines.length === 0 && explicacionLines.length === 0 && nivelLines.length === 0) {
-        const fallbackHtml = processFrenchText(marked.parse(preprocessMarkdown(text)));
-        return sanitizeHtml(fallbackHtml, ['type']);
-    }
-    
-    const frenchMd = frenchLines.join('\n').trim();
-    const spanishMd = spanishLines.join('\n').trim();
-    const explicacionMd = explicacionLines.join('\n').trim();
-    const nivelMd = nivelLines.join('\n').trim();
-    
-    let explicacionHtml = marked.parse(preprocessMarkdown(explicacionMd));
-    explicacionHtml = processFrenchText(explicacionHtml);
-    
-    let nivelHtml = '';
-    if (nivelMd) {
-        nivelHtml = marked.parse(preprocessMarkdown(nivelMd));
-        nivelHtml = processFrenchText(nivelHtml);
-    }
-    
-    // Extracción de palabras/expresiones de la explicación para el resaltado especial en el texto
-    const tempDiv = document.createElement('div');
-    tempDiv.innerHTML = explicacionHtml;
-    const expSpans = tempDiv.querySelectorAll('.fr-word');
-    const expWords = new Set();
-    const stopWords = new Set([
-      'le', 'la', 'les', 'l', 'un', 'une', 'des', 'du', 'de', 'd', 'au', 'aux',
-      'et', 'ou', 'où', 'mais', 'donc', 'or', 'ni', 'car', 'que', 'qui', 'quoi', 'dont',
-      'ce', 'cet', 'cette', 'ces', 'mon', 'ton', 'son', 'ma', 'ta', 'sa', 'mes', 'tes', 'ses',
-      'notre', 'votre', 'leur', 'nos', 'vos', 'leurs', 'je', 'tu', 'il', 'elle', 'on', 'nous',
-      'vous', 'ils', 'elles', 'me', 'te', 'se', 'y', 'en', 'lui', 'a', 'à', 'dans',
-      'par', 'pour', 'sur', 'sous', 'avec', 'sans', 'chez', 'est', 'sont', 'été', 'être', 'avoir',
-      'ai', 'as', 'avons', 'avez', 'ont', 'fait', 'plus', 'très', 'tout', 'tous', 'toute', 'toutes',
-      'bien', 'si', 'c', 's', 'j', 'm', 'n', 't', 'qu', 'n/a'
-    ]);
-    
-    expSpans.forEach(span => {
-        const word = cleanFrenchWord(span.textContent).toLowerCase();
-        if (word && word.length > 2 && !stopWords.has(word)) {
-            expWords.add(word);
-        }
-    });
-    
-    const highlightWordsInHtml = (html) => {
-        const tempFr = document.createElement('div');
-        tempFr.innerHTML = html;
-        const frSpans = tempFr.querySelectorAll('.fr-word');
-        frSpans.forEach(span => {
-            const textClean = cleanFrenchWord(span.textContent).toLowerCase();
-            if (expWords.has(textClean)) {
-                span.classList.add('glosario-highlight');
-            }
-        });
-        return tempFr.innerHTML;
-    };
-    
-    // Separar párrafos en francés y español (soportando saltos dobles, <br> o saltos de línea entre etiquetas span, sin partir spans en la misma línea)
-    let normFrenchMd = frenchMd.replace(/<br\s*\/?>/gi, '\n\n').replace(/<\/span>[ \t]*\n[ \t]*<span/gi, '</span>\n\n<span');
-    let normSpanishMd = spanishMd.replace(/<br\s*\/?>/gi, '\n\n').replace(/<\/span>[ \t]*\n[ \t]*<span/gi, '</span>\n\n<span');
-    
-    let frParagraphs = normFrenchMd.split(/\n\s*\n/).map(p => p.trim()).filter(Boolean);
-    let esParagraphs = normSpanishMd.split(/\n\s*\n/).map(p => p.trim()).filter(Boolean);
-    
-    // Resiliencia: Si el LLM no separó con doble salto de línea pero hay múltiples líneas o párrafos
-    if (frParagraphs.length === 1 && normFrenchMd.split('\n').filter(p => p.trim().length > 0).length > 1) {
-        const lines = normFrenchMd.split('\n').map(p => p.trim()).filter(Boolean);
-        if (lines.length > 1) frParagraphs = lines;
-    }
-    if (esParagraphs.length !== frParagraphs.length && frParagraphs.length > 1) {
-        const esLines = normSpanishMd.split('\n').map(p => p.trim()).filter(Boolean);
-        if (esLines.length === frParagraphs.length) {
-            esParagraphs = esLines;
-        } else if (esParagraphs.length === 1 && esLines.length > 1) {
-            esParagraphs = esLines;
-        }
-    }
-    if (frParagraphs.length === 1 && esParagraphs.length === 1) {
-        const frLines = normFrenchMd.split('\n').map(p => p.trim()).filter(Boolean);
-        const esLines = normSpanishMd.split('\n').map(p => p.trim()).filter(Boolean);
-        if (frLines.length > 1 && frLines.length === esLines.length) {
-            frParagraphs = frLines;
-            esParagraphs = esLines;
-        }
-    }
-    
-    let paragraphsHtml = '';
-    const maxLen = Math.max(frParagraphs.length, esParagraphs.length);
-    
-    for (let i = 0; i < maxLen; i++) {
-        let frHtml = frParagraphs[i] ? processFrenchText(marked.parse(preprocessMarkdown(frParagraphs[i]))) : '';
-        if (frHtml) {
-            frHtml = highlightWordsInHtml(frHtml);
-        }
-        
-        let esHtml = esParagraphs[i] ? marked.parse(preprocessMarkdown(esParagraphs[i])) : '';
-        
-        paragraphsHtml += `
-        <div class="lectura-paragraph-group">
-            <div class="lectura-fr-p">${frHtml}</div>
-            ${esHtml ? `
-            <button class="btn-toggle-trad" type="button">
-                <span class="material-symbols-outlined">visibility</span> Ver traducción
-            </button>
-            <div class="lectura-es-p hidden">${esHtml}</div>
-            ` : ''}
-        </div>
-        `;
-    }
-    
-    const isDialogo = moduleType === 'dialogo';
-    const isAnalizador = moduleType === 'analizador';
-    let headerTitle = 'Texto en Francés y Traducción';
-    if (isDialogo) headerTitle = 'Diálogo en Francés y Traducción';
-    if (isAnalizador) headerTitle = 'Texto Fragmentado y Traducción';
-
-    let headerIcon = 'menu_book';
-    if (isDialogo) headerIcon = 'record_voice_over';
-    if (isAnalizador) headerIcon = 'document_scanner';
-
-    let expTitle = 'Explicación de la Lectura';
-    if (isDialogo) expTitle = 'Explicación del Diálogo';
-    if (isAnalizador) expTitle = 'Explicación del Texto';
-
-    const finalHtml = `
-    <div class="lectura-container">
-        ${nivelHtml ? `
-        <div class="analizador-nivel-badge">
-            <h3 class="lectura-header" style="margin-top:0; border-bottom: none; padding-bottom: 0.5rem;"><span class="material-symbols-outlined">grade</span> Nivel Detectado y Evaluación</h3>
-            <div class="nivel-badge-body">${nivelHtml}</div>
-        </div>
-        ` : ''}
-        <div class="lectura-main-text">
-            <h3 class="lectura-header"><span class="material-symbols-outlined">${headerIcon}</span> ${headerTitle}</h3>
-            <div class="lectura-paragraphs-wrapper">
-                ${paragraphsHtml}
-            </div>
-        </div>
-        
-        ${explicacionHtml ? `
-        <div class="lectura-explicacion">
-            <h3 class="lectura-header"><span class="material-symbols-outlined">analytics</span> ${expTitle}</h3>
-            <div class="lectura-body">${explicacionHtml}</div>
-        </div>
-        ` : ''}
-    </div>
-    `;
-    
-    return sanitizeHtml(finalHtml, ['type']);
-}
-
 function renderPronunciadorView(initialText = '') {
     dom.dynamicInputs.innerHTML = `
       <div class="pronunciador-simple-view" style="padding: 1rem 0 2rem 0; text-align: center;">
@@ -2463,7 +1514,7 @@ function renderPronunciadorView(initialText = '') {
             const processed = processFrenchText(rawHtml);
             const title = text.substring(0, 35) + (text.length > 35 ? '...' : '');
             
-            exportDirectHTML(title, 'Pronunciador y Fonética', processed, pronExportBtn);
+            exportDirectHTML(title, getModuleTitle('pronunciador'), processed, pronExportBtn);
         });
     }
 

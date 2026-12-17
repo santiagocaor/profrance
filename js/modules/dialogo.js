@@ -1,5 +1,7 @@
 export const dialogoModule = {
   id: 'dialogo',
+  layout: 'lectura',
+  usesLevelGuide: true,
   title: 'Práctica de Diálogo',
   icon: 'record_voice_over',
   description: 'Genera diálogos y conversaciones cotidianas entre dos personas.',

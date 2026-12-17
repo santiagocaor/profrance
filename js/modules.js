@@ -14,6 +14,10 @@ import { quizModule } from './modules/quiz.js';
 import { inmersionModule } from './modules/inmersion.js';
 import { savedLessonsModule } from './modules/saved_lessons.js';
 
+// Propiedades opcionales de cada módulo (además de id, title, icon, inputs...):
+//  - layout: 'lectura'      → la respuesta se muestra con la vista bilingüe de lectura
+//  - usesLevelGuide: true   → el prompt incluye la guía del nivel MCER (data/levels/Niveau_XX.md)
+//  - fixedInputPanel: true  → el panel de entrada no se contrae al mostrar la respuesta
 export const modules = [
   traductorModule,
   diccionarioModule,
@@ -31,3 +35,7 @@ export const modules = [
   inmersionModule,
   savedLessonsModule
 ];
+
+export function findModule(id) {
+  return modules.find(m => m.id === id) || null;
+}

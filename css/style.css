@@ -1562,7 +1562,7 @@ body {
 .dict-chip {
   display: inline-flex;
   align-items: center;
-  gap: 0.35rem;
+  gap: 0.15rem;
   background: var(--md-sys-color-surface-container-high);
   color: var(--text-primary);
   border: 1px solid var(--border-color);
@@ -1600,7 +1600,22 @@ body {
   color: #9ca3af;
 }
 
+.dict-chip-open {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  background: none;
+  border: 0;
+  padding: 0;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
 .dict-chip-delete {
+  background: none;
+  border: 0;
+  cursor: pointer;
   font-size: 0.9rem !important;
   color: var(--text-secondary);
   margin-left: 2px;
@@ -1619,4 +1634,22 @@ body {
   color: var(--text-secondary);
   font-style: italic;
   padding: 0.5rem 0;
+}
+/* --- ACCESIBILIDAD: foco visible al navegar con teclado --- */
+:focus-visible {
+  outline: 2px solid var(--md-sys-color-primary);
+  outline-offset: 2px;
+}
+
+.dict-chip-open:focus-visible,
+.dict-chip-delete:focus-visible {
+  border-radius: var(--radius-full);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+  }
 }
