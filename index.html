@@ -34,9 +34,9 @@
         <label for="api-key">Gemini API Key:</label>
         <input type="password" id="api-key" placeholder="Pega tu API Key aquí">
         <div class="settings-actions" style="margin-top: 0.8rem; display: flex; gap: 0.5rem;">
-          <button id="export-btn" class="sidebar-action-btn" title="Exportar respaldo (Lecciones y Diccionario)"><span
+          <button id="export-btn" class="sidebar-action-btn" title="Exportar respaldo (Lecciones, Diccionario y Tarjetas)"><span
               class="material-symbols-outlined">download</span> Exportar</button>
-          <button id="import-btn" class="sidebar-action-btn" title="Importar respaldo (Lecciones y Diccionario)"><span
+          <button id="import-btn" class="sidebar-action-btn" title="Importar respaldo (Lecciones, Diccionario y Tarjetas)"><span
               class="material-symbols-outlined">upload</span> Importar</button>
           <input type="file" id="import-file" style="display: none;" accept=".json">
         </div>
@@ -121,6 +121,8 @@
                   class="material-symbols-outlined">content_copy</span></button>
               <button id="export-html-btn" class="hidden" title="Descargar como HTML interactivo (con audios)"><span
                   class="material-symbols-outlined">html</span></button>
+              <button id="add-card-btn" class="hidden" title="Añadir a mis tarjetas"><span
+                  class="material-symbols-outlined">library_add</span></button>
               <button id="save-btn" class="hidden" title="Guardar Lección"><span
                   class="material-symbols-outlined">bookmark</span></button>
             </div>

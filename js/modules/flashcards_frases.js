@@ -1,5 +1,6 @@
 export const flashcardsFrasesModule = {
   id: 'flashcards_frases',
+  deckType: 'phrase',
   title: 'Tarjetas de Frases',
   icon: 'auto_awesome_motion',
   description: 'Genera tarjetas de memoria 3D con la frase en español al frente y en francés al reverso.',

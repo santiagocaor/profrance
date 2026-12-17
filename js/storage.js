@@ -1,8 +1,12 @@
 // Datos locales (localStorage) por cuenta, reconciliación con la nube y subida a Firestore
-import { saveLessonToCloud, saveDictionaryWordToCloud } from './firebase.js';
+import { saveLessonToCloud, saveDictionaryWordToCloud, saveFlashcardToCloud } from './firebase.js';
+import { FLASHCARD_FIELDS, isValidCard } from './flashcards.js';
 
 export const LESSONS_KEY = 'savedLessons';
 export const DICT_KEY = 'savedDictionaryWords';
+export const FLASHCARDS_KEY = 'savedFlashcards';
+// Listas que se sincronizan con la nube y se separan por cuenta en este dispositivo
+const SYNCED_LIST_KEYS = [LESSONS_KEY, DICT_KEY, FLASHCARDS_KEY];
 // uid de la cuenta a la que pertenecen los datos de trabajo en localStorage (ausente = datos de invitado)
 export const LOCAL_OWNER_KEY = 'localDataOwner';
 
@@ -32,6 +36,14 @@ export function getSavedDictionaryWords() {
 
 export function setSavedDictionaryWords(words) {
   localStorage.setItem(DICT_KEY, JSON.stringify(words));
+}
+
+export function getSavedFlashcards() {
+  return readJsonArray(FLASHCARDS_KEY);
+}
+
+export function setSavedFlashcards(cards) {
+  localStorage.setItem(FLASHCARDS_KEY, JSON.stringify(cards));
 }
 
 // Registro de IDs ya sincronizados con Firestore por usuario para no resucitar elementos eliminados en otros dispositivos
@@ -72,22 +84,21 @@ export function mergeById(primary, secondary) {
 // Aparta los datos de trabajo de `uid` a sus claves propias y deja vacío el espacio de trabajo,
 // para que otra cuenta que inicie sesión en este dispositivo no los vea ni los suba a su nube.
 export function stashLocalDataFor(uid) {
-  const lessons = localStorage.getItem(LESSONS_KEY);
-  const dict = localStorage.getItem(DICT_KEY);
+  const originals = Object.fromEntries(SYNCED_LIST_KEYS.map(key => [key, localStorage.getItem(key)]));
   try {
     // Se borra antes de escribir para no duplicar el uso de cuota de localStorage
-    localStorage.removeItem(LESSONS_KEY);
-    localStorage.removeItem(DICT_KEY);
-    const stashedLessons = mergeById(readJsonArray(stashKey(LESSONS_KEY, uid)), JSON.parse(lessons || '[]'));
-    const stashedDict = mergeById(readJsonArray(stashKey(DICT_KEY, uid)), JSON.parse(dict || '[]'));
-    localStorage.setItem(stashKey(LESSONS_KEY, uid), JSON.stringify(stashedLessons));
-    localStorage.setItem(stashKey(DICT_KEY, uid), JSON.stringify(stashedDict));
+    SYNCED_LIST_KEYS.forEach(key => localStorage.removeItem(key));
+    SYNCED_LIST_KEYS.forEach(key => {
+      const stashed = mergeById(readJsonArray(stashKey(key, uid)), JSON.parse(originals[key] || '[]'));
+      localStorage.setItem(stashKey(key, uid), JSON.stringify(stashed));
+    });
     return true;
   } catch (e) {
     console.error('No se pudieron apartar los datos locales de la cuenta anterior:', e);
     // Restaurar el espacio de trabajo tal como estaba (cabe, porque ya estaba guardado)
-    if (lessons !== null) localStorage.setItem(LESSONS_KEY, lessons);
-    if (dict !== null) localStorage.setItem(DICT_KEY, dict);
+    SYNCED_LIST_KEYS.forEach(key => {
+      if (originals[key] !== null) localStorage.setItem(key, originals[key]);
+    });
     return false;
   }
 }
@@ -102,17 +113,14 @@ export function adoptLocalDataFor(uid) {
 
   // Lo que queda son datos de invitado (creados sin sesión): se adoptan y se suben a esta cuenta.
   // Se recuperan además los datos apartados de esta misma cuenta en un cierre de sesión anterior.
-  const stashedLessons = readJsonArray(stashKey(LESSONS_KEY, uid));
-  const stashedDict = readJsonArray(stashKey(DICT_KEY, uid));
+  const stashed = Object.fromEntries(SYNCED_LIST_KEYS.map(key => [key, readJsonArray(stashKey(key, uid))]));
   try {
-    if (stashedLessons.length > 0) {
-      localStorage.setItem(LESSONS_KEY, JSON.stringify(mergeById(stashedLessons, getSavedLessons())));
-    }
-    if (stashedDict.length > 0) {
-      localStorage.setItem(DICT_KEY, JSON.stringify(mergeById(stashedDict, getSavedDictionaryWords())));
-    }
-    localStorage.removeItem(stashKey(LESSONS_KEY, uid));
-    localStorage.removeItem(stashKey(DICT_KEY, uid));
+    SYNCED_LIST_KEYS.forEach(key => {
+      if (stashed[key].length > 0) {
+        localStorage.setItem(key, JSON.stringify(mergeById(stashed[key], readJsonArray(key))));
+      }
+    });
+    SYNCED_LIST_KEYS.forEach(key => localStorage.removeItem(stashKey(key, uid)));
     localStorage.setItem(LOCAL_OWNER_KEY, uid);
     return true;
   } catch (e) {
@@ -208,4 +216,13 @@ export function uploadDictionaryWord(uid, wordItem) {
   }
   const payload = pickDefined(wordItem, ['id', 'entrada_original', 'palabra_raiz', 'data', 'isFavorite', 'updatedAt']);
   saveDictionaryWordToCloud(uid, payload).catch(e => console.error("Error guardando palabra en la nube:", e));
+}
+
+export function uploadFlashcard(uid, card) {
+  if (!isValidCard(card)) {
+    console.warn(`La tarjeta "${card && card.fr}" excede los límites de la nube; se conserva solo en este dispositivo.`);
+    return;
+  }
+  const payload = pickDefined(card, FLASHCARD_FIELDS);
+  saveFlashcardToCloud(uid, payload).catch(e => console.error("Error guardando tarjeta en la nube:", e));
 }
