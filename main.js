@@ -1347,7 +1347,7 @@ function renderChatInterface(apiKey) {
         <div class="chat-messages" id="chat-messages-box"></div>
         <div class="chat-input-bar">
           <input type="text" id="chat-user-input" placeholder="Responde en francés de Quebec...">
-          <button id="chat-send-btn"><span class="material-symbols-outlined">send</span> Enviar</button>
+          <button id="chat-send-btn" aria-label="Enviar"><span class="material-symbols-outlined">send</span> <span class="chat-send-label">Enviar</span></button>
         </div>
       </div>
     `;
