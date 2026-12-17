@@ -212,7 +212,8 @@ body {
   margin-bottom: 0.5rem;
 }
 
-.settings input {
+.settings input,
+.settings select {
   width: 100%;
   padding: 0.75rem;
   background-color: var(--bg-color);
@@ -222,7 +223,13 @@ body {
   font-size: 0.9rem;
 }
 
-.settings input:focus {
+.settings select {
+  margin-bottom: 0.9rem;
+  cursor: pointer;
+}
+
+.settings input:focus,
+.settings select:focus {
   outline: none;
   border-color: var(--text-primary);
 }
@@ -1725,4 +1732,96 @@ body {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
   }
+}
+
+/* ==========================================================================
+   RESPUESTAS OCULTAS Y CORRECCIÓN DE EJERCICIOS
+   ========================================================================== */
+.answer-reveal {
+  margin: 1.2rem 0;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius);
+  background: var(--md-sys-color-surface-container-low, transparent);
+}
+
+.answer-reveal > summary {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  min-height: 44px;
+  padding: 0.6rem 1rem;
+  font-weight: 600;
+  color: var(--md-sys-color-primary);
+  cursor: pointer;
+  list-style: none;
+}
+
+.answer-reveal > summary::-webkit-details-marker {
+  display: none;
+}
+
+.answer-reveal[open] > summary {
+  border-bottom: 1px solid var(--border-color);
+}
+
+.answer-reveal > :not(summary) {
+  margin-left: 1rem;
+  margin-right: 1rem;
+}
+
+.practice-box {
+  margin-top: 1.5rem;
+  padding-top: 1.2rem;
+  border-top: 1px dashed var(--border-color);
+}
+
+.practice-box h3 {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  margin: 0 0 0.4rem;
+  font-size: 1.05rem;
+}
+
+.practice-hint {
+  margin: 0 0 0.7rem;
+  font-size: 0.88rem;
+  color: var(--text-secondary);
+}
+
+.practice-box textarea {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 0.75rem;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius);
+  background: var(--bg-color);
+  color: var(--text-primary);
+  font: inherit;
+  resize: vertical;
+}
+
+.btn-practice {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  min-height: 44px;
+  margin-top: 0.7rem;
+  padding: 0.5rem 1.1rem;
+  border: 1px solid var(--md-sys-color-primary);
+  border-radius: var(--radius-full);
+  background: var(--md-sys-color-primary-container);
+  color: var(--md-sys-color-on-primary-container);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.btn-practice:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
+#practice-result:not(:empty) {
+  margin-top: 1rem;
 }

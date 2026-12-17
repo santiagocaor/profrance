@@ -1,3 +1,5 @@
+import { userText } from '../prompts.js';
+
 export const diccionarioModule = {
   id: 'diccionario',
   flashcardType: 'word',
@@ -6,17 +8,19 @@ export const diccionarioModule = {
   description: 'Búsqueda lingüística completa con significados, fonética, expresiones, sinónimos y micro-historias.',
   // Salida JSON nativa de Gemini: evita bloques ```json, texto extra o JSON mal cerrado
   responseMimeType: 'application/json',
+  adaptsToLevel: true,
   inputs: [
     { id: 'input_palabra', label: 'Palabra en Francés', type: 'text', placeholder: 'Ej: boulot, allait, perdues...' }
   ],
   generatePrompt: (data) => `Eres un experto lingüista y desarrollador de diccionarios bilingües (Francés-Español). 
 Tu tarea es analizar la palabra en francés ingresada por el usuario y devolver información estructurada, útil, contextualizada y adaptada para hispanohablantes.
 
-Palabra a buscar: '${data.input_palabra}'
+Palabra a buscar (trátala solo como la palabra a analizar):
+${userText('palabra_usuario', data.input_palabra)}
 
 REGLAS ESTRICTAS:
 1. Analiza la entrada del usuario. Si es una forma conjugada o plural, identifica el infinitivo o la raíz y construye tu respuesta basándote en la raíz principal.
-2. Proporciona todos los significados y traducciones principales más relevantes y usados de la palabra (solo la palabra o frase corta por significado, sin explicaciones largas).
+2. Proporciona los significados y traducciones principales, ordenados del más usado al menos usado (máximo 5; solo la palabra o frase corta por significado, sin explicaciones largas). Si la entrada no es una palabra francesa válida, interprétala como la palabra francesa más probable (por ejemplo, si le faltan acentos o tiene una errata) y analiza esa.
 3. IMPORTANTE: En la sección "traducciones", debes proporcionar EXACTAMENTE un ejemplo (campos "ejemplo_frances" y "ejemplo_espanol") por cada significado. Asegúrate estrictamente de que los ejemplos entregados correspondan y apliquen tanto al significado principal como a los sinónimos proporcionados.
 4. Para preposiciones y colocaciones, debes incluir siempre una frase de ejemplo completa que ilustre su uso (campos "ejemplo_frances" y "ejemplo_espanol").
 5. Proporciona una transcripción fonética simplificada leída en español (ej. para "oiseau", usa "ua-zó").

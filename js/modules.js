@@ -20,6 +20,9 @@ import { savedLessonsModule } from './modules/saved_lessons.js';
 //  - fixedInputPanel: true  → el panel de entrada no se contrae al mostrar la respuesta
 //  - flashcardType: 'word' | 'phrase' → la respuesta se puede añadir al mazo personal de tarjetas
 //  - deckType: 'word' | 'phrase'      → el módulo muestra y repasa ese tipo de tarjetas del mazo personal
+//  - adaptsToLevel: true    → al prompt se le añade el nivel elegido en "Mi nivel" (js/prompts.js)
+//  - practice: true         → la respuesta tiene ejercicios: sus soluciones (### Respuestas) se ocultan
+//                             y se muestra la caja para escribir y corregir las respuestas
 export const modules = [
   traductorModule,
   diccionarioModule,

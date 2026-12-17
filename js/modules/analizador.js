@@ -3,6 +3,7 @@ export const analizadorModule = {
   layout: 'lectura',
   title: 'Analizador de Texto',
   icon: 'document_scanner',
+  adaptsToLevel: true,
   description: 'Analiza, clasifica el nivel CEFR y traduce cualquier noticia, historia o texto en francés.',
   inputs: [
     { id: 'input_texto', label: 'Pega aquí tu texto, noticia o historia en francés', type: 'textarea', placeholder: 'Pega aquí un artículo de periódico, correo electrónico, historia o diálogo en francés para analizarlo...' }
@@ -57,6 +58,5 @@ IMPORTANTE: Envuelve cualquier palabra, construcción, verbo o frase en francés
 * **Marcadores discursivos**:
   - <span class="fr-click">[marcador discursivo]</span> : [traducción directa]
 
----
-**Nota en Quebec**: [Aquí debes incluir obligatoriamente, DEBAJO DE TODO EL ANÁLISIS ANTERIOR, una nota explicando si el texto presenta particularidades, vocabulario, pronunciación oral o modismos propios de Quebec, o cómo se interpreta y contextualiza este texto en la cultura y lengua quebequesa. REGLA ESTRICTA: Esta nota NUNCA debe ir al principio ni mezclada con las categorías, SIEMPRE estrictamente al final, debajo de todo el análisis].`
+[NOTA DE QUEBEC OPCIONAL: solo si el texto tiene vocabulario, modismos o usos que en Quebec se dicen o entienden de forma distinta y útil para el estudiante, termina la respuesta con una línea horizontal (---) y debajo **Nota en Quebec**: seguida de la explicación breve. Esta nota va SIEMPRE al final, debajo de todo lo anterior. Si no hay nada relevante, NO escribas la línea horizontal ni la nota.]`
 };

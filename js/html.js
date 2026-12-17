@@ -89,3 +89,42 @@ export function processFrenchText(html) {
     
     return tempDiv.innerHTML;
 }
+
+// Oculta las secciones de soluciones ("Respuestas", "Soluciones"…) de los ejercicios dentro de
+// un desplegable <details>, para que el estudiante intente responder antes de verlas.
+// Se aplica al HTML ya procesado (antes de sanitizar); DOMPurify conserva <details>/<summary>.
+const ANSWER_HEADING_RE = /^\s*(respuestas|soluciones|solución|soluciones y evaluación|respuestas y evaluación)\b/i;
+
+export function collapseAnswerSections(html) {
+  const container = parseInertHtml(html);
+  const headings = Array.from(container.querySelectorAll('h2, h3, h4'));
+  let changed = false;
+
+  headings.forEach(heading => {
+    if (heading.parentNode !== container) return;
+    const probe = heading.cloneNode(true);
+    probe.querySelectorAll('.material-symbols-outlined').forEach(icon => icon.remove());
+    if (!ANSWER_HEADING_RE.test(probe.textContent)) return;
+
+    const level = Number(heading.tagName[1]);
+    const details = container.ownerDocument.createElement('details');
+    details.className = 'answer-reveal';
+    const summary = container.ownerDocument.createElement('summary');
+    summary.innerHTML = '<span class="material-symbols-outlined">visibility</span> Ver respuestas';
+    details.appendChild(summary);
+
+    // La sección abarca hasta el siguiente título del mismo nivel o superior
+    let node = heading.nextSibling;
+    container.insertBefore(details, heading);
+    details.appendChild(heading);
+    while (node) {
+      const next = node.nextSibling;
+      if (node.nodeType === 1 && /^H[1-6]$/.test(node.tagName) && Number(node.tagName[1]) <= level) break;
+      details.appendChild(node);
+      node = next;
+    }
+    changed = true;
+  });
+
+  return changed ? container.innerHTML : html;
+}
