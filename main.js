@@ -1,5 +1,5 @@
 import { modules } from './js/modules.js';
-import { generateContent } from './js/api.js';
+import { generateContent, geminiFetch } from './js/api.js';
 import { 
   loginWithGoogle, 
   logoutUser, 
@@ -885,7 +885,7 @@ function setupEvents() {
 // texto de respuesta, título) solo se modifica si la petición sigue vigente al llegar la respuesta.
 async function executePrompt(apiKey, prompt, module, isCurrent, lessonTitle) {
   try {
-    const responseText = await generateContent(apiKey, prompt);
+    const responseText = await generateContent(apiKey, prompt, { responseMimeType: module.responseMimeType });
     if (!isCurrent()) return;
 
     currentResponseText = responseText;
@@ -933,11 +933,10 @@ async function executePrompt(apiKey, prompt, module, isCurrent, lessonTitle) {
     const errorMsg = error?.message || 'Error desconocido';
     let modelsInfoHtml = '';
 
-    // Si el error es de modelo no encontrado, intentamos listar los modelos disponibles para ayudar al usuario
-    if (errorMsg.includes("is not found") || errorMsg.includes("not supported")) {
+    // Si ningún modelo existe para esta API Key (404), listar los disponibles para ayudar al usuario
+    if (error?.status === 404) {
         try {
-            const listUrl = `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(apiKey)}`;
-            const listRes = await fetch(listUrl);
+            const listRes = await geminiFetch(apiKey, 'models', {}, 15000);
             const listData = await listRes.json();
 
             if (listData.models) {
