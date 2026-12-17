@@ -21,6 +21,35 @@ async function generate(app, page, moduleId, inputId, value) {
 const box = (locator) => locator.boundingBox();
 
 test.describe('Móvil (390 px)', () => {
+  test('el final de una respuesta larga se puede ver entero al desplazar', async ({ app, gemini, page }) => {
+    const parrafos = Array.from({ length: 40 }, (_, i) => `Párrafo ${i + 1} de la explicación.`).join('\n\n');
+    gemini.reply(`### Traducción\n<span class="fr-click">Bonjour</span>\n\n${parrafos}\n\nÚLTIMA LÍNEA`);
+    await generate(app, page, 'traductor', 'input_texto', 'Hola');
+
+    await page.locator('.workspace').evaluate(el => { el.scrollTop = el.scrollHeight; });
+    const last = await box(page.getByText('ÚLTIMA LÍNEA'));
+    const visibleHeight = await page.evaluate(() => window.innerHeight);
+    expect(last.y + last.height).toBeLessThanOrEqual(visibleHeight - 8);
+  });
+
+  test('la altura de la página es la visible (dvh), no la que tapan las barras del navegador', async ({ app, page }) => {
+    // En Chrome para Android, 100vh incluye la zona bajo las barras del navegador y cortaba el final
+    const heights = await page.evaluate(() => {
+      const found = {};
+      for (const sheet of document.styleSheets) {
+        let rules;
+        try { rules = sheet.cssRules; } catch { continue; } // hojas de otro origen (fuentes)
+        for (const rule of rules) {
+          if (rule.selectorText === 'body' || rule.selectorText === '.app-container') {
+            if (rule.style.height) found[rule.selectorText] = rule.style.height;
+          }
+        }
+      }
+      return found;
+    });
+    expect(heights).toEqual({ body: '100dvh', '.app-container': '100dvh' });
+  });
+
   test('el botón del menú tiene un área táctil de al menos 44 px', async ({ app, page }) => {
     const b = await box(page.locator('#mobile-menu-btn'));
     expect(b.width).toBeGreaterThanOrEqual(44);
