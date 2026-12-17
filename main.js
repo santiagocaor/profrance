@@ -287,12 +287,21 @@ function isLessonUploadable(lesson) {
     && typeof lesson.module === 'string' && lesson.module.length <= 150;
 }
 
+// Solo se envían los campos que admite firestore.rules (hasOnly): datos antiguos con campos
+// extra en localStorage no deben provocar escrituras rechazadas.
+function pickDefined(obj, keys) {
+  const out = {};
+  keys.forEach(k => { if (obj[k] !== undefined) out[k] = obj[k]; });
+  return out;
+}
+
 function uploadLesson(uid, lesson) {
   if (!isLessonUploadable(lesson)) {
     console.warn(`La lección "${lesson.title}" excede los límites de la nube; se conserva solo en este dispositivo.`);
     return;
   }
-  saveLessonToCloud(uid, lesson).catch(e => console.error("Error guardando lección en la nube:", e));
+  const payload = pickDefined(lesson, ['id', 'title', 'content', 'module', 'updatedAt']);
+  saveLessonToCloud(uid, payload).catch(e => console.error("Error guardando lección en la nube:", e));
 }
 
 function uploadDictionaryWord(uid, wordItem) {
@@ -300,7 +309,8 @@ function uploadDictionaryWord(uid, wordItem) {
     console.warn(`ID de palabra no válido para la nube: ${wordItem.id}`);
     return;
   }
-  saveDictionaryWordToCloud(uid, wordItem).catch(e => console.error("Error guardando palabra en la nube:", e));
+  const payload = pickDefined(wordItem, ['id', 'entrada_original', 'palabra_raiz', 'data', 'isFavorite', 'updatedAt']);
+  saveDictionaryWordToCloud(uid, payload).catch(e => console.error("Error guardando palabra en la nube:", e));
 }
 
 // Limpia puntuación al inicio y al final de una palabra francesa sin destruir apóstrofes ni guiones internos

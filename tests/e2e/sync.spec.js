@@ -39,6 +39,24 @@ test.describe('Sincronización con la nube', () => {
       .toContainEqual(expect.stringContaining('Lección de invitado'));
   });
 
+  test('solo se suben los campos que admiten las reglas de Firestore', async ({ app, page }) => {
+    // Datos antiguos en localStorage con campos que firestore.rules rechazaría (hasOnly)
+    await page.evaluate(() => {
+      localStorage.setItem('savedLessons', JSON.stringify([
+        { id: '1700000000000', title: 'Antigua', content: 'contenido antiguo', module: 'Traductor', legacyField: true }
+      ]));
+      localStorage.setItem('savedDictionaryWords', JSON.stringify([
+        { id: 'chat', entrada_original: 'chat', palabra_raiz: 'chat', data: {}, isFavorite: false, legacyField: 1 }
+      ]));
+    });
+    await app.login('A');
+
+    await expect.poll(async () => (await app.serverDocs(LESSONS_A))[0])
+      .toEqual({ id: '1700000000000', title: 'Antigua', content: 'contenido antiguo', module: 'Traductor', updatedAt: expect.any(String) });
+    await expect.poll(async () => Object.keys((await app.serverDocs(DICT_A))[0] || {}).sort())
+      .toEqual(['data', 'entrada_original', 'id', 'isFavorite', 'palabra_raiz', 'updatedAt']);
+  });
+
   test('las cuentas no comparten datos en el mismo dispositivo', async ({ app, gemini }) => {
     await app.login('A');
     await saveLesson(app, gemini, 'Lección de A');

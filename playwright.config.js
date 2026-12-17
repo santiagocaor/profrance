@@ -7,7 +7,8 @@ export default defineConfig({
   fullyParallel: true,
   forbidOnly: !!process.env.CI,
   retries: process.env.CI ? 1 : 0,
-  reporter: process.env.CI ? 'github' : 'list',
+  // En CI: anotaciones en el PR + informe HTML que el workflow sube como artefacto si algo falla
+  reporter: process.env.CI ? [['github'], ['html', { open: 'never' }]] : 'list',
   use: {
     trace: 'off',
     launchOptions: process.env.PLAYWRIGHT_CHROMIUM_PATH

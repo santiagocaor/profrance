@@ -5,42 +5,53 @@ service cloud.firestore {
       return request.auth != null && request.auth.uid == userId;
     }
 
-    function isValidLesson(data) {
-      return data.keys().size() <= 10
+    // Marca de tiempo ISO 8601 que escribe la app (ej. "2026-12-17T10:00:00.000Z")
+    function isValidTimestamp(value) {
+      return value is string && value.size() <= 40;
+    }
+
+    // Lección guardada: { id, title, content, module, updatedAt? }
+    // El id debe coincidir con el ID del documento para que no haya dos copias de la misma lección.
+    function isValidLesson(data, docId) {
+      return data.keys().hasAll(['id', 'title', 'content', 'module'])
+        && data.keys().hasOnly(['id', 'title', 'content', 'module', 'updatedAt'])
+        && data.id == docId
         && data.id is string && data.id.size() > 0 && data.id.size() <= 100
         && data.title is string && data.title.size() <= 500
         && data.content is string && data.content.size() <= 200000
-        && data.module is string && data.module.size() <= 150;
+        && data.module is string && data.module.size() <= 150
+        && (!('updatedAt' in data) || isValidTimestamp(data.updatedAt));
     }
 
-    function isValidDictionaryWord(data) {
-      return data.keys().size() <= 15
+    // Palabra del diccionario: { id, entrada_original?, palabra_raiz?, data?, isFavorite?, updatedAt? }
+    // `data` es la respuesta JSON del modelo; Firestore ya limita el documento a 1 MiB.
+    function isValidDictionaryWord(data, docId) {
+      return data.keys().hasAll(['id'])
+        && data.keys().hasOnly(['id', 'entrada_original', 'palabra_raiz', 'data', 'isFavorite', 'updatedAt'])
+        && data.id == docId
         && data.id is string && data.id.size() > 0 && data.id.size() <= 150
         && (!('entrada_original' in data) || (data.entrada_original is string && data.entrada_original.size() <= 200))
         && (!('palabra_raiz' in data) || (data.palabra_raiz is string && data.palabra_raiz.size() <= 200))
         && (!('isFavorite' in data) || data.isFavorite is bool)
-        && (!('data' in data) || data.data is map);
+        && (!('data' in data) || data.data is map)
+        && (!('updatedAt' in data) || isValidTimestamp(data.updatedAt));
     }
 
     // Lecciones guardadas del usuario
     match /users/{userId}/saved_lessons/{lessonId} {
       allow read, delete: if isOwner(userId);
-      allow create, update: if isOwner(userId) && isValidLesson(request.resource.data);
+      allow create, update: if isOwner(userId) && isValidLesson(request.resource.data, lessonId);
     }
 
     // Vocabulario del diccionario del usuario
     match /users/{userId}/dictionary/{wordId} {
       allow read, delete: if isOwner(userId);
-      allow create, update: if isOwner(userId) && isValidDictionaryWord(request.resource.data);
+      allow create, update: if isOwner(userId) && isValidDictionaryWord(request.resource.data, wordId);
     }
 
-    // Preferencias del usuario
-    match /users/{userId}/settings/{settingId} {
-      allow read, delete: if isOwner(userId);
-      allow create, update: if isOwner(userId) && request.resource.data.keys().size() <= 30;
-    }
-
-    // Denegar cualquier otra colección o documento no autorizado explícitamente
+    // Cualquier otra colección o documento queda denegado, incluida users/{uid}/settings,
+    // que la app no usa (antes admitía cualquier contenido de hasta 30 campos).
+    // Si en el futuro se guardan preferencias, añadir aquí una regla con sus campos concretos.
     match /{document=**} {
       allow read, write: if false;
     }
