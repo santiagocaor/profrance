@@ -1,30 +1,24 @@
-// Fixture común: sirve la app desde el repositorio en un origen ficticio y sustituye todos los
-// servicios externos, de modo que los tests no necesitan red ni credenciales:
-//  - Firebase (gstatic)     -> simulados de tests/e2e/fakes/firebase
-//  - marked / DOMPurify      -> copias de node_modules (mismas versiones que el CDN)
+// Fixture común: sirve la app COMPILADA en modo test (dist-test/, ver global-setup.js) en un origen
+// ficticio, de modo que los tests no necesitan red ni credenciales:
+//  - Firebase                -> simulados de tests/e2e/fakes/firebase (alias de Vite en modo test)
+//  - marked / DOMPurify      -> incluidos en la compilación, como en producción
+//  - Content-Security-Policy -> la misma que en producción; una violación hace fallar el test
 //  - Gemini                  -> simulado controlable con el fixture `gemini`
 //  - Fuentes y demás         -> bloqueadas
 import { test as base, expect } from '@playwright/test';
 import { readFileSync, existsSync, statSync } from 'node:fs';
-import { createRequire } from 'node:module';
-import { dirname, extname, join, resolve } from 'node:path';
+import { dirname, extname, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const here = dirname(fileURLToPath(import.meta.url));
-const repoRoot = resolve(here, '../..');
-const require = createRequire(import.meta.url);
+export const DIST_DIR = resolve(here, '../../dist-test');
 
 export const APP_ORIGIN = 'http://app.test';
 export const API_KEY = 'test-api-key';
 
 const CONTENT_TYPES = {
   '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css',
-  '.md': 'text/plain', '.png': 'image/png', '.json': 'application/json'
-};
-
-const CDN_FILES = {
-  marked: require.resolve('marked/marked.min.js'),
-  dompurify: require.resolve('dompurify/dist/purify.min.js')
+  '.md': 'text/plain', '.png': 'image/png', '.json': 'application/json', '.map': 'application/json'
 };
 
 /**
@@ -80,22 +74,11 @@ async function routeExternalServices(page, gemini) {
     const url = new URL(route.request().url());
 
     if (url.origin === APP_ORIGIN) {
-      const file = resolve(repoRoot, '.' + decodeURIComponent(url.pathname));
-      if (!file.startsWith(repoRoot) || !existsSync(file) || !statSync(file).isFile()) {
+      const file = resolve(DIST_DIR, '.' + decodeURIComponent(url.pathname));
+      if (!file.startsWith(DIST_DIR + sep) || !existsSync(file) || !statSync(file).isFile()) {
         return route.fulfill({ status: 404, body: '' });
       }
       return route.fulfill({ body: readFileSync(file), contentType: CONTENT_TYPES[extname(file)] || 'application/octet-stream' });
-    }
-    if (url.host === 'www.gstatic.com' && url.pathname.startsWith('/firebasejs/')) {
-      const name = url.pathname.match(/firebase-(app|auth|firestore)\.js$/)?.[1];
-      if (!name) return route.abort();
-      return route.fulfill({ body: readFileSync(join(here, 'fakes/firebase', `${name}.js`)), contentType: 'text/javascript' });
-    }
-    if (url.host === 'cdn.jsdelivr.net') {
-      const file = url.pathname.includes('/marked@') ? CDN_FILES.marked
-        : url.pathname.includes('/dompurify@') ? CDN_FILES.dompurify : null;
-      if (!file) return route.abort();
-      return route.fulfill({ body: readFileSync(file), contentType: 'text/javascript' });
     }
     if (url.host === 'generativelanguage.googleapis.com') {
       return gemini.handle(route);
@@ -106,7 +89,18 @@ async function routeExternalServices(page, gemini) {
 
 /** Acciones y consultas habituales sobre la app */
 class AppDriver {
-  constructor(page) { this.page = page; }
+  constructor(page) {
+    this.page = page;
+    this.allowedCspViolations = [];
+  }
+
+  /**
+   * Declara violaciones de CSP esperadas en este test (p. ej. al probar HTML malicioso, Chrome informa
+   * de los atributos onerror que la CSP prohíbe aunque se analicen en un documento inerte y no se ejecuten).
+   */
+  expectCspViolations(pattern) {
+    this.allowedCspViolations.push(pattern);
+  }
 
   async openModule(id) {
     await this.page.click(`.nav-item[data-id="${id}"]`);
@@ -171,14 +165,28 @@ export const test = base.extend({
     page.on('dialog', (dialog) => dialog.accept());
     const pageErrors = [];
     page.on('pageerror', (error) => pageErrors.push(error));
+    // Registrar cualquier recurso o petición que bloquee la Content-Security-Policy
+    await page.addInitScript(() => {
+      window.__cspViolations = [];
+      document.addEventListener('securitypolicyviolation', (e) => {
+        window.__cspViolations.push(`${e.violatedDirective} → ${e.blockedURI || '(inline)'} @ ${e.sourceFile}:${e.lineNumber} [${e.sample}]`);
+      });
+    });
 
     await routeExternalServices(page, gemini);
     await page.goto(`${APP_ORIGIN}/index.html`);
     await page.fill('#api-key', API_KEY);
 
-    await use(new AppDriver(page));
+    // La CSP de producción debe estar presente en la compilación que se prueba
+    await expect(page.locator('meta[http-equiv="Content-Security-Policy"]')).toHaveCount(1);
+
+    const driver = new AppDriver(page);
+    await use(driver);
 
     expect(pageErrors, 'la página no debe lanzar errores no capturados').toEqual([]);
+    const cspViolations = (await page.evaluate(() => window.__cspViolations).catch(() => []))
+      .filter(v => !driver.allowedCspViolations.some(pattern => pattern.test(v)));
+    expect(cspViolations, 'la Content-Security-Policy no debe bloquear nada de la app').toEqual([]);
   }
 });
 

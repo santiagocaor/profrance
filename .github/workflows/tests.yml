@@ -1,10 +1,11 @@
 name: Tests
 
 on:
-  push:
-    branches: [main]
+  # En main los ejecuta deploy.yml antes de publicar
   pull_request:
   workflow_dispatch:
+  # Lo reutiliza deploy.yml para no publicar nada que no pase los tests
+  workflow_call:
 
 permissions:
   contents: read

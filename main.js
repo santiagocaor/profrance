@@ -1,3 +1,5 @@
+import { marked } from 'marked';
+import DOMPurify from 'dompurify';
 import { modules } from './js/modules.js';
 import { generateContent, geminiFetch } from './js/api.js';
 import { 
@@ -111,21 +113,9 @@ function parseInertHtml(html) {
   return container;
 }
 
-// Sanitización centralizada de HTML con fallback seguro si DOMPurify no cargó
+// Sanitización centralizada de HTML (DOMPurify va incluido en la compilación, no depende de un CDN)
 function sanitizeHtml(html, extraAttrs = []) {
-  if (typeof DOMPurify !== 'undefined') {
-    return DOMPurify.sanitize(html, { ADD_ATTR: ['class', 'style', 'title', ...extraAttrs] });
-  }
-  const tmp = parseInertHtml(html);
-  tmp.querySelectorAll('script, iframe, object, embed, link, style').forEach(el => el.remove());
-  tmp.querySelectorAll('*').forEach(el => {
-    [...el.attributes].forEach(attr => {
-      if (/^on/i.test(attr.name) || /^\s*javascript:/i.test(attr.value)) {
-        el.removeAttribute(attr.name);
-      }
-    });
-  });
-  return tmp.innerHTML;
+  return DOMPurify.sanitize(html, { ADD_ATTR: ['class', 'style', 'title', ...extraAttrs] });
 }
 
 // Registro de IDs ya sincronizados con Firestore por usuario para no resucitar elementos eliminados en otros dispositivos
@@ -952,15 +942,11 @@ async function executePrompt(apiKey, prompt, module, isCurrent, lessonTitle) {
       } catch (e) {
         dom.outputContent.innerHTML = `<div class="error-message">Error parseando respuesta: ${escapeHtml(e.message)}</div>`;
       }
-    } else if (typeof marked !== 'undefined') {
-      if (module.id === 'lectura' || module.id === 'dialogo' || module.id === 'analizador') {
-        dom.outputContent.innerHTML = renderLecturaLayout(responseText, module.id);
-      } else {
-        const html = processFrenchText(marked.parse(preprocessMarkdown(responseText)));
-        dom.outputContent.innerHTML = sanitizeHtml(html);
-      }
+    } else if (module.id === 'lectura' || module.id === 'dialogo' || module.id === 'analizador') {
+      dom.outputContent.innerHTML = renderLecturaLayout(responseText, module.id);
     } else {
-      dom.outputContent.innerHTML = `<pre style="white-space: pre-wrap;">${escapeHtml(responseText)}</pre>`;
+      const html = processFrenchText(marked.parse(preprocessMarkdown(responseText)));
+      dom.outputContent.innerHTML = sanitizeHtml(html);
     }
 
     // Activar botones
@@ -1372,20 +1358,16 @@ function loadLesson(lesson) {
         console.error("Error al cargar lección de diccionario:", e, lesson.content);
         dom.outputContent.innerHTML = `<div class="error-message">Error cargando palabra: ${escapeHtml(e.message)}</div>`;
       }
-    } else if (typeof marked !== 'undefined') {
-      if (moduleId === 'lectura' || moduleId === 'dialogo' || moduleId === 'analizador') {
-        dom.outputContent.innerHTML = renderLecturaLayout(lesson.content, moduleId);
-      } else if (moduleId === 'pronunciador') {
-        selectModule('pronunciador');
-        const cleanText = lesson.content.replace(/<[^>]*>/g, '').trim();
-        renderPronunciadorView(cleanText);
-        return;
-      } else {
-        const html = marked.parse(preprocessMarkdown(lesson.content));
-        dom.outputContent.innerHTML = sanitizeHtml(processFrenchText(html));
-      }
+    } else if (moduleId === 'lectura' || moduleId === 'dialogo' || moduleId === 'analizador') {
+      dom.outputContent.innerHTML = renderLecturaLayout(lesson.content, moduleId);
+    } else if (moduleId === 'pronunciador') {
+      selectModule('pronunciador');
+      const cleanText = lesson.content.replace(/<[^>]*>/g, '').trim();
+      renderPronunciadorView(cleanText);
+      return;
     } else {
-      dom.outputContent.innerHTML = `<pre style="white-space: pre-wrap;">${escapeHtml(lesson.content)}</pre>`;
+      const html = marked.parse(preprocessMarkdown(lesson.content));
+      dom.outputContent.innerHTML = sanitizeHtml(processFrenchText(html));
     }
     
     dom.saveBtn.classList.add('hidden'); // Ya está guardada

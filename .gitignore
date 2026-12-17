@@ -8,3 +8,4 @@ blob-report/
 dist/
 *-debug.log
 .firebase/
+dist-test/

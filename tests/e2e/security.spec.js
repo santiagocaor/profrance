@@ -6,6 +6,12 @@ const MALICIOUS = 'Hola <img src="x:y" onerror="window.__pwned=(window.__pwned||
 
 const pwnedCount = (page) => page.evaluate(() => window.__pwned || 0);
 
+// La CSP prohíbe los atributos on*: Chrome lo notifica al analizar el HTML malicioso (DOMPurify y el
+// documento inerte), sin ejecutarlo. Es la segunda barrera funcionando, no un fallo.
+test.beforeEach(async ({ app }) => {
+  app.expectCspViolations(/^script-src-attr /);
+});
+
 test.describe('XSS en la salida del modelo', () => {
   test('el Traductor no ejecuta manejadores del HTML del modelo', async ({ app, gemini, page }) => {
     gemini.reply(`### Traducción\n${MALICIOUS}`);
@@ -23,6 +29,13 @@ test.describe('XSS en la salida del modelo', () => {
     await expect(app.output().locator('.lectura-paragraph-group')).not.toHaveCount(0);
     await page.waitForTimeout(200);
     expect(await pwnedCount(page)).toBe(0);
+  });
+
+  test('la CSP de producción no permite scripts en línea ni de otros dominios', async ({ page }) => {
+    const csp = await page.locator('meta[http-equiv="Content-Security-Policy"]').getAttribute('content');
+    const scriptSrc = csp.split(';').map(d => d.trim()).find(d => d.startsWith('script-src '));
+    expect(scriptSrc).toBe("script-src 'self' https://apis.google.com");
+    expect(csp).toContain("object-src 'none'");
   });
 
   test('el texto en francés sigue siendo interactivo', async ({ app, gemini }) => {
