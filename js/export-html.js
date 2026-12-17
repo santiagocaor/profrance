@@ -212,6 +212,9 @@ export function exportDirectHTML(lessonTitle, moduleTitle, contentHtml, triggerB
       border-radius: 12px;
       overflow: hidden;
     }
+    @media (max-width: 768px) {
+      .markdown-body table { display: block; width: max-content; max-width: 100%; overflow-x: auto; }
+    }
     .markdown-body th, .markdown-body td {
       border: 1px solid var(--md-sys-color-outline-variant);
       padding: 0.75rem 1rem;

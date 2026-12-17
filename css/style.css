@@ -766,6 +766,11 @@ body {
   font-size: 1.5rem;
   cursor: pointer;
   color: var(--text-primary);
+  /* Área táctil de 44 px como mínimo (recomendación de Apple y Google) */
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0;
+  border-radius: var(--radius-full);
 }
 
 #close-sidebar-btn {
@@ -780,7 +785,36 @@ body {
 
 @media (max-width: 768px) {
   .mobile-only-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  /* Con letra de menos de 16 px, Safari en iPhone amplía la página al escribir en el campo */
+  input,
+  textarea,
+  select {
+    font-size: 16px !important;
+  }
+
+  /* Tablas anchas (p. ej. el Conjugador): se desplazan en horizontal en vez de quedar cortadas */
+  .markdown-body table {
     display: block;
+    width: max-content;
+    max-width: 100%;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  /* En el chat el botón Enviar muestra solo el icono para dejar sitio al campo de texto */
+  .chat-input-bar button {
+    padding: 0.8rem;
+    min-width: 48px;
+    justify-content: center;
+  }
+
+  .chat-send-label {
+    display: none;
   }
 
   .sidebar-backdrop {
@@ -1038,6 +1072,7 @@ body {
 
 .chat-input-bar input {
   flex: 1;
+  min-width: 0;
   padding: 0.8rem;
   border: 1px solid var(--border-color);
   border-radius: var(--radius);
@@ -1052,6 +1087,7 @@ body {
 }
 
 .chat-input-bar button {
+  flex-shrink: 0;
   padding: 0.8rem 1.5rem;
   background-color: var(--text-primary);
   color: var(--bg-color);
@@ -1114,6 +1150,14 @@ body {
 .fr-sentence-play:hover {
   color: var(--text-primary);
   transform: scale(1.2);
+}
+
+/* En pantallas táctiles el altavoz conserva su tamaño visual pero ofrece más superficie para el dedo */
+@media (pointer: coarse) {
+  .fr-sentence-play {
+    padding: 0.55rem;
+    margin: -0.55rem -0.55rem -0.55rem -0.15rem;
+  }
 }
 
 /* ==========================================================================
