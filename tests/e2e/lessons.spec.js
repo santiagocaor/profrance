@@ -31,10 +31,16 @@ test.describe('Módulo de cada lección', () => {
       { id: '1', title: 'Lectura antigua', content: LECTURA_CONTENT, module: 'Práctica de Lectura' },
       { id: '2', title: 'Palabra antigua', content: DICT_CONTENT, module: 'diccionario' },
       { id: '3', title: 'Frase antigua', content: '<span class="fr-click">Bonjour</span>', module: 'Pronunciador y Fonética' },
-      { id: '4', title: 'Sin módulo conocido', content: '### Nota\nTexto', module: 'General' }
+      { id: '4', title: 'Sin módulo conocido', content: '### Nota\nTexto', module: 'General' },
+      { id: '5', title: 'Traducción antigua', content: '### Traducción\nBonjour', module: 'Traductor Inteligente' },
+      { id: '6', title: 'Traducción nueva', content: '### Traducción\nSalut', module: 'Traductor', moduleId: 'traductor' }
     ]);
     await app.openModule('saved_lessons');
-    expect((await folderNames(page)).sort((a, b) => a.localeCompare(b, 'es'))).toEqual(['Diccionario', 'General', 'Práctica de Lectura', 'Pronunciador']);
+    expect((await folderNames(page)).sort((a, b) => a.localeCompare(b, 'es'))).toEqual(['Diccionario', 'General', 'Práctica de Lectura', 'Pronunciador', 'Traductor']);
+
+    await page.locator('.saved-folder', { hasText: 'Traductor' }).click();
+    await expect(page.locator('.saved-card')).toHaveCount(2);
+    await app.openModule('saved_lessons');
 
     await page.locator('.saved-folder', { hasText: 'Práctica de Lectura' }).click();
     await page.locator('.saved-card', { hasText: 'Lectura antigua' }).click();
