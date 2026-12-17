@@ -7,6 +7,7 @@ export const KNOWN_MODULE_IDS = new Set(modules.map(m => m.id));
 
 // Títulos con los que se guardaron lecciones en versiones anteriores de la app
 export const LEGACY_MODULE_TITLES = {
+  'Traductor Inteligente': 'traductor',
   'Pronunciador y Fonética': 'pronunciador',
   'diccionario': 'diccionario'
 };
