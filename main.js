@@ -1743,7 +1743,8 @@ function exportDirectHTML(lessonTitle, moduleTitle, contentHtml, triggerBtn = nu
   <script>
     let currentAudioRate = 0.9;
 
-    ${cleanFrenchWord.toString()}
+    // Expresión con nombre fijo: en la build minificada la función de la app se llama distinto
+    const cleanFrenchWord = (${cleanFrenchWord.toString()});
 
     function speakText(text) {
       if (!window.speechSynthesis) return;

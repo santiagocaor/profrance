@@ -96,6 +96,6 @@ export default defineConfig(({ mode }) => ({
         }
       }
     },
-    ...(mode === 'test' ? { outDir: 'dist-test', minify: false, sourcemap: true } : {})
+    ...(mode === 'test' ? { outDir: 'dist-test', sourcemap: true } : {})
   }
 }));
