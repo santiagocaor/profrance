@@ -69,6 +69,14 @@ describe('lecciones guardadas', () => {
     await assertSucceeds(deleteDoc(lessonRef(db, OWNER)));
   });
 
+  test('moduleId es opcional y debe ser un texto corto', async () => {
+    const db = dbAs(OWNER);
+    await assertSucceeds(setDoc(lessonRef(db, OWNER), lesson({ moduleId: 'traductor' })));
+    await assertFails(setDoc(lessonRef(db, OWNER), lesson({ moduleId: 7 })));
+    await assertFails(setDoc(lessonRef(db, OWNER), lesson({ moduleId: '' })));
+    await assertFails(setDoc(lessonRef(db, OWNER), lesson({ moduleId: 'x'.repeat(51) })));
+  });
+
   test('updatedAt es opcional', async () => {
     const { updatedAt, ...withoutTimestamp } = lesson();
     await assertSucceeds(setDoc(lessonRef(dbAs(OWNER), OWNER), withoutTimestamp));

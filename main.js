@@ -51,7 +51,8 @@ const dom = {
 };
 
 let currentLessonTitle = '';
-let currentLoadedLessonModule = null;
+// Lección cargada desde "Mis Lecciones Guardadas" (null si lo mostrado viene de una respuesta nueva)
+let currentLoadedLesson = null;
 let chatHistory = [];
 let currentChatLevel = '';
 let currentChatTopic = '';
@@ -263,6 +264,39 @@ function reconcileWithCloud(syncSnapshot, localItems, syncedKey, isDuplicate = (
   return { finalItems: [...cloudItems, ...localOnly], toUpload };
 }
 
+// ==========================================
+// MÓDULO DE CADA LECCIÓN
+// ==========================================
+// Las lecciones guardan `moduleId` (estable) además de `module` (título visible, para mostrar).
+// Las lecciones antiguas solo tienen `module`: se resuelven por el título actual o por un alias antiguo.
+
+const KNOWN_MODULE_IDS = new Set(modules.map(m => m.id));
+
+// Títulos con los que se guardaron lecciones en versiones anteriores de la app
+const LEGACY_MODULE_TITLES = {
+  'Pronunciador y Fonética': 'pronunciador',
+  'diccionario': 'diccionario'
+};
+
+function getModuleTitle(moduleId) {
+  return modules.find(m => m.id === moduleId)?.title || null;
+}
+
+function resolveLessonModuleId(lesson) {
+  if (!lesson) return null;
+  if (KNOWN_MODULE_IDS.has(lesson.moduleId)) return lesson.moduleId;
+  const byTitle = modules.find(m => m.title === lesson.module);
+  if (byTitle) return byTitle.id;
+  return LEGACY_MODULE_TITLES[lesson.module] || null;
+}
+
+// Nombre de la carpeta en "Mis Lecciones Guardadas": el título ACTUAL del módulo, para que
+// renombrar un módulo no separe sus lecciones antiguas de las nuevas
+function lessonFolderName(lesson) {
+  const moduleId = resolveLessonModuleId(lesson);
+  return (moduleId && getModuleTitle(moduleId)) || lesson.module || 'General';
+}
+
 // Reglas de IDs de documento de Firestore (y límites de firestore.rules)
 function isValidDocId(id, maxLen) {
   return typeof id === 'string'
@@ -284,7 +318,8 @@ function isLessonUploadable(lesson) {
   return isValidDocId(lesson.id, 100)
     && typeof lesson.title === 'string' && lesson.title.length <= 500
     && typeof lesson.content === 'string' && lesson.content.length <= 200000
-    && typeof lesson.module === 'string' && lesson.module.length <= 150;
+    && typeof lesson.module === 'string' && lesson.module.length <= 150
+    && (lesson.moduleId === undefined || (typeof lesson.moduleId === 'string' && lesson.moduleId.length > 0 && lesson.moduleId.length <= 50));
 }
 
 // Solo se envían los campos que admite firestore.rules (hasOnly): datos antiguos con campos
@@ -300,7 +335,7 @@ function uploadLesson(uid, lesson) {
     console.warn(`La lección "${lesson.title}" excede los límites de la nube; se conserva solo en este dispositivo.`);
     return;
   }
-  const payload = pickDefined(lesson, ['id', 'title', 'content', 'module', 'updatedAt']);
+  const payload = pickDefined(lesson, ['id', 'title', 'content', 'module', 'moduleId', 'updatedAt']);
   saveLessonToCloud(uid, payload).catch(e => console.error("Error guardando lección en la nube:", e));
 }
 
@@ -588,7 +623,7 @@ function selectModule(id) {
   if (dom.exportHtmlBtn) dom.exportHtmlBtn.classList.add('hidden');
   if (dom.favoriteBtn) dom.favoriteBtn.classList.add('hidden');
   currentDictionaryWord = null;
-  currentLoadedLessonModule = null;
+  currentLoadedLesson = null;
   setInputPanelCollapsed(false);
   if (dom.inputPanelToggle) dom.inputPanelToggle.classList.add('hidden');
   currentResponseText = '';
@@ -900,7 +935,7 @@ async function executePrompt(apiKey, prompt, module, isCurrent, lessonTitle) {
 
     currentResponseText = responseText;
     currentLessonTitle = lessonTitle;
-    currentLoadedLessonModule = null;
+    currentLoadedLesson = null;
     
     if (module.id === 'diccionario') {
       try {
@@ -1219,7 +1254,8 @@ function saveCurrentLesson() {
         id: Date.now().toString(),
         title: currentLessonTitle,
         content: currentResponseText,
-        module: currentModule.title
+        module: currentModule.title,
+        moduleId: currentModule.id
     };
 
     lessons.push(newLesson);
@@ -1247,10 +1283,10 @@ function renderSavedLessonsView(selectedModuleFilter = null) {
     
     if (!selectedModuleFilter) {
         // --- VISTA DE CARPETAS ---
-        const modulesWithLessons = [...new Set(lessons.map(l => l.module || 'General'))];
+        const modulesWithLessons = [...new Set(lessons.map(lessonFolderName))];
         
         modulesWithLessons.forEach(modName => {
-            const count = lessons.filter(l => (l.module || 'General') === modName).length;
+            const count = lessons.filter(l => lessonFolderName(l) === modName).length;
             
             const folder = document.createElement('div');
             folder.className = 'saved-folder';
@@ -1274,7 +1310,7 @@ function renderSavedLessonsView(selectedModuleFilter = null) {
         backBtn.addEventListener('click', () => renderSavedLessonsView(null));
         dom.dynamicInputs.appendChild(backBtn);
         
-        const filtered = lessons.filter(l => (l.module || 'General') === selectedModuleFilter);
+        const filtered = lessons.filter(l => lessonFolderName(l) === selectedModuleFilter);
         
         filtered.forEach(lesson => {
             const card = document.createElement('div');
@@ -1306,12 +1342,15 @@ function renderSavedLessonsView(selectedModuleFilter = null) {
 
 function loadLesson(lesson) {
     currentResponseText = lesson.content;
-    currentLessonTitle = lesson.title || lesson.module || 'Lección guardada';
-    currentLoadedLessonModule = lesson.module || null;
+    currentLessonTitle = lesson.title || lessonFolderName(lesson) || 'Lección guardada';
+    currentLoadedLesson = lesson;
     currentDictionaryWord = null;
     updateFavoriteBtnUI();
     
-    const isDict = lesson.module === 'Diccionario' || lesson.module === 'diccionario' || (lesson.content && lesson.content.trim().startsWith('{') && lesson.content.includes('"palabra_raiz"'));
+    const moduleId = resolveLessonModuleId(lesson);
+    // Si no se conoce el módulo, se reconoce el diccionario por la forma de su JSON
+    const isDict = moduleId === 'diccionario'
+      || (!moduleId && lesson.content && lesson.content.trim().startsWith('{') && lesson.content.includes('"palabra_raiz"'));
 
     if (isDict) {
       try {
@@ -1334,10 +1373,9 @@ function loadLesson(lesson) {
         dom.outputContent.innerHTML = `<div class="error-message">Error cargando palabra: ${escapeHtml(e.message)}</div>`;
       }
     } else if (typeof marked !== 'undefined') {
-      if (lesson.module === 'Práctica de Lectura' || lesson.module === 'Práctica de Diálogo' || lesson.module === 'Analizador de Texto') {
-        const modType = lesson.module === 'Práctica de Diálogo' ? 'dialogo' : (lesson.module === 'Analizador de Texto' ? 'analizador' : 'lectura');
-        dom.outputContent.innerHTML = renderLecturaLayout(lesson.content, modType);
-      } else if (lesson.module === 'Pronunciador' || lesson.module === 'Pronunciador y Fonética') {
+      if (moduleId === 'lectura' || moduleId === 'dialogo' || moduleId === 'analizador') {
+        dom.outputContent.innerHTML = renderLecturaLayout(lesson.content, moduleId);
+      } else if (moduleId === 'pronunciador') {
         selectModule('pronunciador');
         const cleanText = lesson.content.replace(/<[^>]*>/g, '').trim();
         renderPronunciadorView(cleanText);
@@ -1380,7 +1418,7 @@ async function copyToClipboard() {
     if (!currentResponseText) return;
     
     let textToCopy = currentResponseText;
-    const isTraductor = (currentModule && currentModule.id === 'traductor') || currentLoadedLessonModule === 'Traductor';
+    const isTraductor = (currentModule && currentModule.id === 'traductor') || resolveLessonModuleId(currentLoadedLesson) === 'traductor';
     
     if (isTraductor) {
         const parts = currentResponseText.split('###');
@@ -1801,8 +1839,8 @@ function exportDirectHTML(lessonTitle, moduleTitle, contentHtml, triggerBtn = nu
 
 function exportToInteractiveHTML() {
     let contentHtml = '';
-    const moduleTitle = (currentModule && currentModule.id === 'saved_lessons' && currentLoadedLessonModule)
-        ? currentLoadedLessonModule
+    const moduleTitle = (currentModule && currentModule.id === 'saved_lessons' && currentLoadedLesson)
+        ? lessonFolderName(currentLoadedLesson)
         : (currentModule ? currentModule.title : 'Lección de Francés');
     let lessonTitle = currentLessonTitle || moduleTitle;
 
@@ -1881,7 +1919,9 @@ function importLessons(e) {
                     id: (typeof item.id === 'string' && isValidDocId(item.id.trim(), 100)) ? item.id.trim() : `${Date.now()}_${idx}`,
                     title: (item.title.trim() || 'Lección importada').substring(0, 500),
                     content: item.content,
-                    module: ((typeof item.module === 'string' && item.module.trim()) ? item.module.trim() : 'General').substring(0, 150)
+                    module: ((typeof item.module === 'string' && item.module.trim()) ? item.module.trim() : 'General').substring(0, 150),
+                    // Respaldos antiguos no traen moduleId: se deduce del título
+                    moduleId: resolveLessonModuleId(item) || undefined
                 }));
 
             // 2. Validar y fusionar palabras del diccionario
@@ -2648,7 +2688,7 @@ function renderPronunciadorView(initialText = '') {
             const processed = processFrenchText(rawHtml);
             const title = text.substring(0, 35) + (text.length > 35 ? '...' : '');
             
-            exportDirectHTML(title, 'Pronunciador y Fonética', processed, pronExportBtn);
+            exportDirectHTML(title, getModuleTitle('pronunciador'), processed, pronExportBtn);
         });
     }
 

@@ -10,16 +10,18 @@ service cloud.firestore {
       return value is string && value.size() <= 40;
     }
 
-    // Lección guardada: { id, title, content, module, updatedAt? }
+    // Lección guardada: { id, title, content, module, moduleId?, updatedAt? }
+    // `module` es el título visible del módulo; `moduleId` su identificador estable (lecciones antiguas no lo tienen).
     // El id debe coincidir con el ID del documento para que no haya dos copias de la misma lección.
     function isValidLesson(data, docId) {
       return data.keys().hasAll(['id', 'title', 'content', 'module'])
-        && data.keys().hasOnly(['id', 'title', 'content', 'module', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'title', 'content', 'module', 'moduleId', 'updatedAt'])
         && data.id == docId
         && data.id is string && data.id.size() > 0 && data.id.size() <= 100
         && data.title is string && data.title.size() <= 500
         && data.content is string && data.content.size() <= 200000
         && data.module is string && data.module.size() <= 150
+        && (!('moduleId' in data) || (data.moduleId is string && data.moduleId.size() > 0 && data.moduleId.size() <= 50))
         && (!('updatedAt' in data) || isValidTimestamp(data.updatedAt));
     }
 
