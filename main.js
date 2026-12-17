@@ -9,7 +9,6 @@ import {
   subscribeToCloudLessons,
   saveDictionaryWordToCloud,
   deleteDictionaryWordFromCloud,
-  toggleDictionaryFavoriteInCloud,
   subscribeToCloudDictionary
 } from './js/firebase.js';
 
@@ -88,13 +87,24 @@ function escapeHtml(str) {
   return div.innerHTML;
 }
 
+// Documento inerte (sin contexto de navegación): el HTML que se asigna en él no carga
+// recursos ni ejecuta manejadores como onerror/onload. Un <div> creado con
+// document.createElement SÍ los ejecuta aunque no esté insertado en la página, por eso
+// todo procesamiento intermedio de HTML no sanitizado (salida del modelo) debe pasar por aquí.
+const inertDocument = document.implementation.createHTMLDocument('');
+
+function parseInertHtml(html) {
+  const container = inertDocument.createElement('div');
+  container.innerHTML = html;
+  return container;
+}
+
 // Sanitización centralizada de HTML con fallback seguro si DOMPurify no cargó
 function sanitizeHtml(html, extraAttrs = []) {
   if (typeof DOMPurify !== 'undefined') {
     return DOMPurify.sanitize(html, { ADD_ATTR: ['class', 'style', 'title', ...extraAttrs] });
   }
-  const tmp = document.createElement('div');
-  tmp.innerHTML = html;
+  const tmp = parseInertHtml(html);
   tmp.querySelectorAll('script, iframe, object, embed, link, style').forEach(el => el.remove());
   tmp.querySelectorAll('*').forEach(el => {
     [...el.attributes].forEach(attr => {
@@ -123,6 +133,163 @@ function setSyncedIds(storageKey, idsSet) {
   } catch (e) {
     console.warn('No se pudo actualizar registro de IDs sincronizados:', e);
   }
+}
+
+// ==========================================
+// DATOS LOCALES POR CUENTA Y RECONCILIACIÓN CON LA NUBE
+// ==========================================
+
+const LESSONS_KEY = 'savedLessons';
+const DICT_KEY = 'savedDictionaryWords';
+// uid de la cuenta a la que pertenecen los datos de trabajo en localStorage (ausente = datos de invitado)
+const LOCAL_OWNER_KEY = 'localDataOwner';
+
+const stashKey = (baseKey, uid) => `${baseKey}__${uid}`;
+
+function readJsonArray(key) {
+  try {
+    const raw = localStorage.getItem(key);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+// Une dos listas por id; en caso de conflicto gana `primary`
+function mergeById(primary, secondary) {
+  const ids = new Set(primary.map(i => i && i.id));
+  return [...primary, ...secondary.filter(i => i && !ids.has(i.id))];
+}
+
+// Aparta los datos de trabajo de `uid` a sus claves propias y deja vacío el espacio de trabajo,
+// para que otra cuenta que inicie sesión en este dispositivo no los vea ni los suba a su nube.
+function stashLocalDataFor(uid) {
+  const lessons = localStorage.getItem(LESSONS_KEY);
+  const dict = localStorage.getItem(DICT_KEY);
+  try {
+    // Se borra antes de escribir para no duplicar el uso de cuota de localStorage
+    localStorage.removeItem(LESSONS_KEY);
+    localStorage.removeItem(DICT_KEY);
+    const stashedLessons = mergeById(readJsonArray(stashKey(LESSONS_KEY, uid)), JSON.parse(lessons || '[]'));
+    const stashedDict = mergeById(readJsonArray(stashKey(DICT_KEY, uid)), JSON.parse(dict || '[]'));
+    localStorage.setItem(stashKey(LESSONS_KEY, uid), JSON.stringify(stashedLessons));
+    localStorage.setItem(stashKey(DICT_KEY, uid), JSON.stringify(stashedDict));
+    return true;
+  } catch (e) {
+    console.error('No se pudieron apartar los datos locales de la cuenta anterior:', e);
+    // Restaurar el espacio de trabajo tal como estaba (cabe, porque ya estaba guardado)
+    if (lessons !== null) localStorage.setItem(LESSONS_KEY, lessons);
+    if (dict !== null) localStorage.setItem(DICT_KEY, dict);
+    return false;
+  }
+}
+
+// Prepara el espacio de trabajo local para la cuenta `uid`. Devuelve false si no es seguro sincronizar.
+function adoptLocalDataFor(uid) {
+  const owner = localStorage.getItem(LOCAL_OWNER_KEY);
+  if (owner === uid) return true;
+
+  // Los datos de trabajo son de otra cuenta (p. ej. la sesión caducó sin pasar por logout): apartarlos
+  if (owner && !stashLocalDataFor(owner)) return false;
+
+  // Lo que queda son datos de invitado (creados sin sesión): se adoptan y se suben a esta cuenta.
+  // Se recuperan además los datos apartados de esta misma cuenta en un cierre de sesión anterior.
+  const stashedLessons = readJsonArray(stashKey(LESSONS_KEY, uid));
+  const stashedDict = readJsonArray(stashKey(DICT_KEY, uid));
+  try {
+    if (stashedLessons.length > 0) {
+      localStorage.setItem(LESSONS_KEY, JSON.stringify(mergeById(stashedLessons, getSavedLessons())));
+    }
+    if (stashedDict.length > 0) {
+      localStorage.setItem(DICT_KEY, JSON.stringify(mergeById(stashedDict, getSavedDictionaryWords())));
+    }
+    localStorage.removeItem(stashKey(LESSONS_KEY, uid));
+    localStorage.removeItem(stashKey(DICT_KEY, uid));
+    localStorage.setItem(LOCAL_OWNER_KEY, uid);
+    return true;
+  } catch (e) {
+    console.error('No se pudieron restaurar los datos locales de la cuenta:', e);
+    return false;
+  }
+}
+
+// Al cerrar sesión, los datos de la cuenta se apartan para que no se mezclen con los de otra cuenta
+function releaseLocalData() {
+  const owner = localStorage.getItem(LOCAL_OWNER_KEY);
+  if (!owner) return;
+  if (stashLocalDataFor(owner)) {
+    localStorage.removeItem(LOCAL_OWNER_KEY);
+  }
+}
+
+/**
+ * Combina un snapshot de Firestore con los datos locales sin perder nada que no haya llegado al servidor.
+ *  - syncedIds: IDs que el servidor CONFIRMÓ alguna vez (no solo escrituras locales pendientes).
+ *  - Local, ausente de la nube y nunca confirmado  => nuevo o rechazado por el servidor: se conserva.
+ *  - Local, ausente de la nube y confirmado antes  => borrado en otro dispositivo: se elimina
+ *    (salvo si el snapshot viene de caché, que puede estar incompleta).
+ */
+function reconcileWithCloud(syncSnapshot, localItems, syncedKey, isDuplicate = () => false) {
+  const { docs, fromCache } = syncSnapshot;
+  const cloudItems = docs.map(d => d.item);
+  const cloudIds = new Set(cloudItems.map(i => i.id));
+  const previouslySynced = getSyncedIds(syncedKey);
+
+  const localOnly = localItems.filter(local =>
+    local && local.id &&
+    !cloudIds.has(local.id) &&
+    (fromCache || !previouslySynced.has(local.id)) &&
+    !cloudItems.some(c => isDuplicate(c, local))
+  );
+
+  const confirmedIds = docs.filter(d => !d.pending).map(d => d.item.id);
+  const newSynced = fromCache ? new Set([...previouslySynced, ...confirmedIds]) : new Set(confirmedIds);
+  setSyncedIds(syncedKey, newSynced);
+
+  // Solo se suben los que nunca estuvieron en el servidor
+  const toUpload = localOnly.filter(l => !previouslySynced.has(l.id));
+  return { finalItems: [...cloudItems, ...localOnly], toUpload };
+}
+
+// Reglas de IDs de documento de Firestore (y límites de firestore.rules)
+function isValidDocId(id, maxLen) {
+  return typeof id === 'string'
+    && id.length > 0
+    && id.length <= maxLen
+    && !id.includes('/')
+    && id !== '.' && id !== '..'
+    && !/^__.*__$/.test(id);
+}
+
+function makeDictionaryId(word) {
+  let id = String(word).toLowerCase().replace(/[^a-z0-9àâäéèêëîïôöùûüçñ_-]/gi, '_').substring(0, 150);
+  if (!isValidDocId(id, 150)) id = `w_${id}`.substring(0, 150);
+  return id;
+}
+
+// Comprueba los límites de firestore.rules antes de subir, para no generar escrituras que serán rechazadas
+function isLessonUploadable(lesson) {
+  return isValidDocId(lesson.id, 100)
+    && typeof lesson.title === 'string' && lesson.title.length <= 500
+    && typeof lesson.content === 'string' && lesson.content.length <= 200000
+    && typeof lesson.module === 'string' && lesson.module.length <= 150;
+}
+
+function uploadLesson(uid, lesson) {
+  if (!isLessonUploadable(lesson)) {
+    console.warn(`La lección "${lesson.title}" excede los límites de la nube; se conserva solo en este dispositivo.`);
+    return;
+  }
+  saveLessonToCloud(uid, lesson).catch(e => console.error("Error guardando lección en la nube:", e));
+}
+
+function uploadDictionaryWord(uid, wordItem) {
+  if (!isValidDocId(wordItem.id, 150)) {
+    console.warn(`ID de palabra no válido para la nube: ${wordItem.id}`);
+    return;
+  }
+  saveDictionaryWordToCloud(uid, wordItem).catch(e => console.error("Error guardando palabra en la nube:", e));
 }
 
 // Limpia puntuación al inicio y al final de una palabra francesa sin destruir apóstrofes ni guiones internos
@@ -236,76 +403,72 @@ function setupAuth() {
         `;
       }
 
-      // 1. Sincronizar en tiempo real las lecciones de la nube (sin resucitar borrados)
+      // Separar los datos locales por cuenta antes de sincronizar (evita mezclar cuentas en un dispositivo compartido)
+      if (!adoptLocalDataFor(user.uid)) {
+        if (dom.cloudSyncStatus) {
+          dom.cloudSyncStatus.classList.remove('syncing');
+          dom.cloudSyncStatus.innerHTML = `
+            <span class="material-symbols-outlined sync-icon">cloud_off</span>
+            <span class="sync-text">Sincronización desactivada</span>
+          `;
+        }
+        alert("No se pudieron separar los datos locales de otra cuenta (almacenamiento lleno). La sincronización queda desactivada en esta sesión para no mezclar datos entre cuentas.");
+        return;
+      }
+      refreshLocalDataViews();
+
+      // 1. Sincronizar en tiempo real las lecciones de la nube (sin perder pendientes ni resucitar borrados)
       if (unsubscribeCloudSync) unsubscribeCloudSync();
-      let isInitialLessonsSync = true;
+      let lessonsUploadDone = false;
       const lessonsSyncedKey = `syncedLessonIds_${user.uid}`;
-      unsubscribeCloudSync = subscribeToCloudLessons(user.uid, (cloudLessons) => {
-        if (cloudLessons && Array.isArray(cloudLessons)) {
-          let finalLessons = [...cloudLessons];
+      unsubscribeCloudSync = subscribeToCloudLessons(user.uid, (syncSnapshot) => {
+        const { finalItems, toUpload } = reconcileWithCloud(
+          syncSnapshot,
+          getSavedLessons(),
+          lessonsSyncedKey,
+          (cloud, local) => cloud.content === local.content
+        );
 
-          if (isInitialLessonsSync) {
-            isInitialLessonsSync = false;
-            const previouslySynced = getSyncedIds(lessonsSyncedKey);
-            const localLessons = getSavedLessons();
+        // Subir lo nuevo de este dispositivo una vez por sesión, con datos del servidor (no de caché)
+        if (!syncSnapshot.fromCache && !lessonsUploadDone) {
+          lessonsUploadDone = true;
+          toUpload.forEach(lesson => uploadLesson(user.uid, lesson));
+        }
 
-            // Subir solo lecciones locales realmente nuevas (no eliminadas en otro dispositivo)
-            localLessons.forEach(local => {
-              const existsInCloud = cloudLessons.some(c => c.id === local.id || c.content === local.content);
-              if (!existsInCloud && !previouslySynced.has(local.id)) {
-                finalLessons.push(local);
-                saveLessonToCloud(user.uid, local).catch(console.error);
-              }
-            });
-          }
-
-          localStorage.setItem('savedLessons', JSON.stringify(finalLessons));
-          setSyncedIds(lessonsSyncedKey, new Set(finalLessons.map(l => l.id)));
-
+        const serialized = JSON.stringify(finalItems);
+        if (serialized !== localStorage.getItem(LESSONS_KEY)) {
+          localStorage.setItem(LESSONS_KEY, serialized);
           if (currentModule && currentModule.id === 'saved_lessons') {
             renderSavedLessonsView();
           }
         }
       });
 
-      // 2. Sincronizar en tiempo real el vocabulario del diccionario (sin resucitar borrados)
+      // 2. Sincronizar en tiempo real el vocabulario del diccionario
       if (unsubscribeDictSync) unsubscribeDictSync();
-      let isInitialDictSync = true;
+      let dictUploadDone = false;
       const dictSyncedKey = `syncedDictIds_${user.uid}`;
-      unsubscribeDictSync = subscribeToCloudDictionary(user.uid, (cloudWords) => {
-        if (cloudWords && Array.isArray(cloudWords)) {
-          let finalWords = [...cloudWords];
+      unsubscribeDictSync = subscribeToCloudDictionary(user.uid, (syncSnapshot) => {
+        const { finalItems, toUpload } = reconcileWithCloud(
+          syncSnapshot,
+          getSavedDictionaryWords(),
+          dictSyncedKey
+        );
 
-          if (isInitialDictSync) {
-            isInitialDictSync = false;
-            const previouslySynced = getSyncedIds(dictSyncedKey);
-            const localWords = getSavedDictionaryWords();
+        if (!syncSnapshot.fromCache && !dictUploadDone) {
+          dictUploadDone = true;
+          toUpload.forEach(word => uploadDictionaryWord(user.uid, word));
+        }
 
-            // Subir solo palabras locales realmente nuevas (no eliminadas en otro dispositivo)
-            localWords.forEach(localW => {
-              const existsInCloud = cloudWords.some(c => c.id === localW.id);
-              if (!existsInCloud && !previouslySynced.has(localW.id)) {
-                finalWords.push(localW);
-                saveDictionaryWordToCloud(user.uid, localW).catch(console.error);
-              }
-            });
-          }
-
-          setSavedDictionaryWords(finalWords);
-          setSyncedIds(dictSyncedKey, new Set(finalWords.map(w => w.id)));
-
+        const serialized = JSON.stringify(finalItems);
+        if (serialized !== localStorage.getItem(DICT_KEY)) {
+          localStorage.setItem(DICT_KEY, serialized);
           if (currentModule && currentModule.id === 'diccionario') {
             renderDictionaryHistorySection(dom.dynamicInputs);
           }
           if (currentDictionaryWord) {
-            const updated = finalWords.find(w => w.id === currentDictionaryWord.id);
-            if (updated) {
-              currentDictionaryWord = updated;
-              updateFavoriteBtnUI();
-            } else {
-              currentDictionaryWord = null;
-              updateFavoriteBtnUI();
-            }
+            currentDictionaryWord = finalItems.find(w => w.id === currentDictionaryWord.id) || null;
+            updateFavoriteBtnUI();
           }
         }
 
@@ -329,8 +492,24 @@ function setupAuth() {
         unsubscribeDictSync();
         unsubscribeDictSync = null;
       }
+      // Apartar los datos de la cuenta que cerró sesión (no quedan visibles ni se suben a otra cuenta)
+      releaseLocalData();
+      refreshLocalDataViews();
     }
   });
+}
+
+// Vuelve a pintar las vistas que muestran datos locales tras cambiar de cuenta
+function refreshLocalDataViews() {
+  if (currentDictionaryWord && !getSavedDictionaryWords().some(w => w.id === currentDictionaryWord.id)) {
+    currentDictionaryWord = null;
+    updateFavoriteBtnUI();
+  }
+  if (currentModule && currentModule.id === 'saved_lessons') {
+    renderSavedLessonsView();
+  } else if (currentModule && currentModule.id === 'diccionario') {
+    renderDictionaryHistorySection(dom.dynamicInputs);
+  }
 }
 
 function renderNav() {
@@ -772,7 +951,7 @@ function setLoading(isLoading) {
 
 function getSavedDictionaryWords() {
   try {
-    const saved = localStorage.getItem('savedDictionaryWords');
+    const saved = localStorage.getItem(DICT_KEY);
     const parsed = saved ? JSON.parse(saved) : [];
     return Array.isArray(parsed) ? parsed : [];
   } catch (e) {
@@ -782,7 +961,7 @@ function getSavedDictionaryWords() {
 }
 
 function setSavedDictionaryWords(words) {
-  localStorage.setItem('savedDictionaryWords', JSON.stringify(words));
+  localStorage.setItem(DICT_KEY, JSON.stringify(words));
 }
 
 function saveDictionaryWord(dictData, isFavorite = false) {
@@ -801,7 +980,7 @@ function saveDictionaryWord(dictData, isFavorite = false) {
   const word = rawWord.toLowerCase();
   if (!word) return null;
 
-  const id = word.replace(/[^a-z0-9àâäéèêëîïôöùûüçñ_-]/gi, '_');
+  const id = makeDictionaryId(word);
   const words = getSavedDictionaryWords();
   const existingIdx = words.findIndex(w => w.id === id || (w.entrada_original && cleanDictText(w.entrada_original).toLowerCase() === word));
 
@@ -822,14 +1001,9 @@ function saveDictionaryWord(dictData, isFavorite = false) {
 
   setSavedDictionaryWords(words);
 
+  // El id se marca como sincronizado solo cuando el servidor confirma la escritura (ver reconcileWithCloud)
   if (currentUser) {
-    const dictSyncedKey = `syncedDictIds_${currentUser.uid}`;
-    const synced = getSyncedIds(dictSyncedKey);
-    synced.add(wordItem.id);
-    setSyncedIds(dictSyncedKey, synced);
-    saveDictionaryWordToCloud(currentUser.uid, wordItem).catch(e => {
-      console.error("Error guardando palabra en Firestore:", e);
-    });
+    uploadDictionaryWord(currentUser.uid, wordItem);
   }
 
   return wordItem;
@@ -868,10 +1042,9 @@ function toggleDictionaryFavorite(wordId, newStatus) {
     item.updatedAt = new Date().toISOString();
     setSavedDictionaryWords(words);
 
+    // Se escribe el documento completo: funciona aunque aún no exista en la nube
     if (currentUser) {
-      toggleDictionaryFavoriteInCloud(currentUser.uid, wordId, item.isFavorite).catch(e => {
-        console.error("Error actualizando favorito en Firestore:", e);
-      });
+      uploadDictionaryWord(currentUser.uid, item);
     }
   }
 }
@@ -987,7 +1160,7 @@ function displaySavedDictionaryWord(item) {
 
 function getSavedLessons() {
     try {
-        const saved = localStorage.getItem('savedLessons');
+        const saved = localStorage.getItem(LESSONS_KEY);
         const parsed = saved ? JSON.parse(saved) : [];
         return Array.isArray(parsed) ? parsed : [];
     } catch (e) {
@@ -1014,14 +1187,11 @@ function saveCurrentLesson() {
     };
 
     lessons.push(newLesson);
-    localStorage.setItem('savedLessons', JSON.stringify(lessons));
+    localStorage.setItem(LESSONS_KEY, JSON.stringify(lessons));
     
+    // El id se marca como sincronizado solo cuando el servidor confirma la escritura (ver reconcileWithCloud)
     if (currentUser) {
-        const lessonsSyncedKey = `syncedLessonIds_${currentUser.uid}`;
-        const synced = getSyncedIds(lessonsSyncedKey);
-        synced.add(newLesson.id);
-        setSyncedIds(lessonsSyncedKey, synced);
-        saveLessonToCloud(currentUser.uid, newLesson).catch(e => console.error("Error guardando en nube:", e));
+        uploadLesson(currentUser.uid, newLesson);
     }
     
     if(currentModule.id === 'saved_lessons') renderSavedLessonsView();
@@ -1157,7 +1327,7 @@ function deleteLesson(id, selectedModuleFilter) {
     if(!confirm("¿Seguro que quieres borrar esta lección?")) return;
     let lessons = getSavedLessons();
     lessons = lessons.filter(l => l.id !== id);
-    localStorage.setItem('savedLessons', JSON.stringify(lessons));
+    localStorage.setItem(LESSONS_KEY, JSON.stringify(lessons));
     
     if (currentUser) {
         const lessonsSyncedKey = `syncedLessonIds_${currentUser.uid}`;
@@ -1671,10 +1841,11 @@ function importLessons(e) {
             const validImportedLessons = rawLessons
                 .filter(item => item && typeof item === 'object' && typeof item.title === 'string' && typeof item.content === 'string' && item.content.trim())
                 .map((item, idx) => ({
-                    id: (typeof item.id === 'string' && item.id.trim()) ? item.id.trim() : `${Date.now()}_${idx}`,
-                    title: item.title.trim() || 'Lección importada',
+                    // IDs con "/" u otros valores no válidos romperían la ruta del documento en Firestore
+                    id: (typeof item.id === 'string' && isValidDocId(item.id.trim(), 100)) ? item.id.trim() : `${Date.now()}_${idx}`,
+                    title: (item.title.trim() || 'Lección importada').substring(0, 500),
                     content: item.content,
-                    module: (typeof item.module === 'string' && item.module.trim()) ? item.module.trim() : 'General'
+                    module: ((typeof item.module === 'string' && item.module.trim()) ? item.module.trim() : 'General').substring(0, 150)
                 }));
 
             // 2. Validar y fusionar palabras del diccionario
@@ -1686,9 +1857,9 @@ function importLessons(e) {
                         : (typeof item.palabra_raiz === 'string' && item.palabra_raiz.trim() ? item.palabra_raiz.trim() : '');
                     const wordLower = rawWord.toLowerCase();
                     if (!wordLower) return null;
-                    const id = (typeof item.id === 'string' && item.id.trim())
+                    const id = (typeof item.id === 'string' && isValidDocId(item.id.trim(), 150))
                         ? item.id.trim()
-                        : wordLower.replace(/[^a-z0-9àâäéèêëîïôöùûüçñ_-]/gi, '_');
+                        : makeDictionaryId(wordLower);
                     return {
                         id,
                         entrada_original: rawWord,
@@ -1714,7 +1885,7 @@ function importLessons(e) {
                 }
             });
             if (newlyAddedLessons.length > 0) {
-                localStorage.setItem('savedLessons', JSON.stringify(mergedLessons));
+                localStorage.setItem(LESSONS_KEY, JSON.stringify(mergedLessons));
             }
 
             const existingDict = getSavedDictionaryWords();
@@ -1732,28 +1903,8 @@ function importLessons(e) {
 
             // Sincronizar los nuevos datos importados con Firebase si el usuario inició sesión
             if (currentUser) {
-                if (newlyAddedLessons.length > 0) {
-                    const lessonsSyncedKey = `syncedLessonIds_${currentUser.uid}`;
-                    const synced = getSyncedIds(lessonsSyncedKey);
-                    newlyAddedLessons.forEach(lesson => {
-                        synced.add(lesson.id);
-                        saveLessonToCloud(currentUser.uid, lesson).catch(err => {
-                            console.error("Error subiendo lección importada a Firestore:", err);
-                        });
-                    });
-                    setSyncedIds(lessonsSyncedKey, synced);
-                }
-                if (newlyAddedDict.length > 0) {
-                    const dictSyncedKey = `syncedDictIds_${currentUser.uid}`;
-                    const syncedDict = getSyncedIds(dictSyncedKey);
-                    newlyAddedDict.forEach(wordItem => {
-                        syncedDict.add(wordItem.id);
-                        saveDictionaryWordToCloud(currentUser.uid, wordItem).catch(err => {
-                            console.error("Error subiendo palabra importada a Firestore:", err);
-                        });
-                    });
-                    setSyncedIds(dictSyncedKey, syncedDict);
-                }
+                newlyAddedLessons.forEach(lesson => uploadLesson(currentUser.uid, lesson));
+                newlyAddedDict.forEach(wordItem => uploadDictionaryWord(currentUser.uid, wordItem));
             }
 
             alert(`¡Importación exitosa! Se añadieron ${newlyAddedLessons.length} lecciones y ${newlyAddedDict.length} palabras del diccionario.`);
@@ -2017,8 +2168,7 @@ function processFrenchText(html) {
         '<strong class="quebec-note-title">Nota en Quebec: </strong> '
     );
     
-    const tempDiv = document.createElement('div');
-    tempDiv.innerHTML = html;
+    const tempDiv = parseInertHtml(html);
     
     const clickElements = tempDiv.querySelectorAll('.fr-click');
     clickElements.forEach(el => {
@@ -2282,8 +2432,7 @@ function renderLecturaLayout(text, moduleType = 'lectura') {
     }
     
     // Extracción de palabras/expresiones de la explicación para el resaltado especial en el texto
-    const tempDiv = document.createElement('div');
-    tempDiv.innerHTML = explicacionHtml;
+    const tempDiv = parseInertHtml(explicacionHtml);
     const expSpans = tempDiv.querySelectorAll('.fr-word');
     const expWords = new Set();
     const stopWords = new Set([
@@ -2305,8 +2454,7 @@ function renderLecturaLayout(text, moduleType = 'lectura') {
     });
     
     const highlightWordsInHtml = (html) => {
-        const tempFr = document.createElement('div');
-        tempFr.innerHTML = html;
+        const tempFr = parseInertHtml(html);
         const frSpans = tempFr.querySelectorAll('.fr-word');
         frSpans.forEach(span => {
             const textClean = cleanFrenchWord(span.textContent).toLowerCase();
