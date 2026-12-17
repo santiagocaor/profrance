@@ -148,3 +148,33 @@ export function subscribeToCloudLessons(userId, callback) {
     console.error("Error en la sincronización en tiempo real de lecciones:", error);
   });
 }
+
+// ==========================================
+// MAZO PERSONAL DE TARJETAS - SINCRONIZACIÓN EN LA NUBE
+// ==========================================
+
+export async function saveFlashcardToCloud(userId, card) {
+  if (!userId || !card.id) return;
+  const docRef = doc(db, "users", userId, "flashcards", card.id);
+  await setDoc(docRef, {
+    ...card,
+    updatedAt: card.updatedAt || new Date().toISOString()
+  });
+}
+
+export async function deleteFlashcardFromCloud(userId, cardId) {
+  if (!userId || !cardId) return;
+  const docRef = doc(db, "users", userId, "flashcards", cardId);
+  await deleteDoc(docRef);
+}
+
+export function subscribeToCloudFlashcards(userId, callback) {
+  if (!userId) return () => {};
+  const q = query(collection(db, "users", userId, "flashcards"));
+  return onSnapshot(q, { includeMetadataChanges: true }, (snapshot) => {
+    // Más recientes primero
+    callback(toSyncSnapshot(snapshot, (a, b) => new Date(b.updatedAt || 0) - new Date(a.updatedAt || 0)));
+  }, (error) => {
+    console.error("Error en la sincronización en tiempo real de las tarjetas:", error);
+  });
+}

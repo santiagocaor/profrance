@@ -1,5 +1,6 @@
 export const traductorModule = {
   id: 'traductor',
+  flashcardType: 'phrase',
   title: 'Traductor',
   icon: 'translate',
   description: 'Traducción natural entre español y francés con explicaciones contextuales y notas de Quebec.',

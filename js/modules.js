@@ -18,6 +18,8 @@ import { savedLessonsModule } from './modules/saved_lessons.js';
 //  - layout: 'lectura'      → la respuesta se muestra con la vista bilingüe de lectura
 //  - usesLevelGuide: true   → el prompt incluye la guía del nivel MCER (data/levels/Niveau_XX.md)
 //  - fixedInputPanel: true  → el panel de entrada no se contrae al mostrar la respuesta
+//  - flashcardType: 'word' | 'phrase' → la respuesta se puede añadir al mazo personal de tarjetas
+//  - deckType: 'word' | 'phrase'      → el módulo muestra y repasa ese tipo de tarjetas del mazo personal
 export const modules = [
   traductorModule,
   diccionarioModule,

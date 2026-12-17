@@ -2,12 +2,13 @@ import { marked } from 'marked';
 import { makeKeyboardButton } from './js/a11y.js';
 import { escapeHtml, sanitizeHtml, cleanFrenchWord, cleanAndParseJSON, preprocessMarkdown, processFrenchText } from './js/html.js';
 import { showButtonFeedback } from './js/ui.js';
-import { LESSONS_KEY, DICT_KEY, getSavedLessons, getSavedDictionaryWords, setSavedDictionaryWords, getSyncedIds, setSyncedIds, adoptLocalDataFor, releaseLocalData, reconcileWithCloud, isValidDocId, makeDictionaryId, uploadLesson, uploadDictionaryWord } from './js/storage.js';
+import { LESSONS_KEY, DICT_KEY, FLASHCARDS_KEY, getSavedFlashcards, setSavedFlashcards, uploadFlashcard, getSavedLessons, getSavedDictionaryWords, setSavedDictionaryWords, getSyncedIds, setSyncedIds, adoptLocalDataFor, releaseLocalData, reconcileWithCloud, isValidDocId, makeDictionaryId, uploadLesson, uploadDictionaryWord } from './js/storage.js';
 import { getModuleTitle, resolveLessonModuleId, lessonFolderName } from './js/lesson-modules.js';
 import { setAudioRate, speakText } from './js/audio.js';
 import { cleanDictText, renderDiccionarioHTML } from './js/render/diccionario.js';
 import { renderLecturaLayout } from './js/render/lectura.js';
 import { exportDirectHTML } from './js/export-html.js';
+import { makeWordCard, makePhraseCard, extractTranslationPair, renderDeckHTML, sanitizeImportedCard, CARD_TEXT_MAX } from './js/flashcards.js';
 import { modules, findModule } from './js/modules.js';
 import { generateContent, geminiFetch } from './js/api.js';
 import { 
@@ -17,7 +18,9 @@ import {
   deleteLessonFromCloud, 
   subscribeToCloudLessons,
   deleteDictionaryWordFromCloud,
-  subscribeToCloudDictionary
+  subscribeToCloudDictionary,
+  deleteFlashcardFromCloud,
+  subscribeToCloudFlashcards
 } from './js/firebase.js';
 
 let currentModule = modules[0];
@@ -34,6 +37,7 @@ const dom = {
   submitBtn: document.getElementById('submit-btn'),
   apiKeyInput: document.getElementById('api-key'),
   saveBtn: document.getElementById('save-btn'),
+  addCardBtn: document.getElementById('add-card-btn'),
   favoriteBtn: document.getElementById('favorite-btn'),
   mobileMenuBtn: document.getElementById('mobile-menu-btn'),
   closeSidebarBtn: document.getElementById('close-sidebar-btn'),
@@ -69,7 +73,12 @@ let pronunciadorAudioRate = 1.0;
 let currentUser = null;
 let unsubscribeCloudSync = null;
 let unsubscribeDictSync = null;
+let unsubscribeFlashcardSync = null;
 let currentDictionaryWord = null;
+// Texto que escribió el usuario para la respuesta mostrada (para crear tarjetas de frase del Traductor)
+let currentSourceText = null;
+// Tipo de tarjeta que se puede crear con lo que se muestra ('word', 'phrase' o null)
+let currentCardType = null;
 
 // Control de peticiones a Gemini: cada envío recibe un id; al cambiar de módulo se invalida,
 // de modo que una respuesta que llegue tarde se descarta en vez de pintarse en otro módulo.
@@ -245,6 +254,32 @@ function setupAuth() {
         }
       });
 
+      // 3. Sincronizar en tiempo real el mazo personal de tarjetas
+      if (unsubscribeFlashcardSync) unsubscribeFlashcardSync();
+      let flashcardsUploadDone = false;
+      const flashcardsSyncedKey = `syncedFlashcardIds_${user.uid}`;
+      unsubscribeFlashcardSync = subscribeToCloudFlashcards(user.uid, (syncSnapshot) => {
+        const { finalItems, toUpload } = reconcileWithCloud(
+          syncSnapshot,
+          getSavedFlashcards(),
+          flashcardsSyncedKey
+        );
+
+        if (!syncSnapshot.fromCache && !flashcardsUploadDone) {
+          flashcardsUploadDone = true;
+          toUpload.forEach(card => uploadFlashcard(user.uid, card));
+        }
+
+        const serialized = JSON.stringify(finalItems);
+        if (serialized !== localStorage.getItem(FLASHCARDS_KEY)) {
+          localStorage.setItem(FLASHCARDS_KEY, serialized);
+          if (currentModule && currentModule.deckType) {
+            renderDeckSection(dom.dynamicInputs, currentModule.deckType);
+          }
+          updateAddCardBtn(currentCardType);
+        }
+      });
+
     } else {
       if (dom.authLoggedOut) dom.authLoggedOut.classList.remove('hidden');
       if (dom.authLoggedIn) dom.authLoggedIn.classList.add('hidden');
@@ -255,6 +290,10 @@ function setupAuth() {
       if (unsubscribeDictSync) {
         unsubscribeDictSync();
         unsubscribeDictSync = null;
+      }
+      if (unsubscribeFlashcardSync) {
+        unsubscribeFlashcardSync();
+        unsubscribeFlashcardSync = null;
       }
       // Apartar los datos de la cuenta que cerró sesión (no quedan visibles ni se suben a otra cuenta)
       releaseLocalData();
@@ -273,7 +312,10 @@ function refreshLocalDataViews() {
     renderSavedLessonsView();
   } else if (currentModule && currentModule.id === 'diccionario') {
     renderDictionaryHistorySection(dom.dynamicInputs);
+  } else if (currentModule && currentModule.deckType) {
+    renderDeckSection(dom.dynamicInputs, currentModule.deckType);
   }
+  updateAddCardBtn(currentCardType);
 }
 
 function renderNav() {
@@ -332,6 +374,8 @@ function selectModule(id) {
   if (dom.favoriteBtn) dom.favoriteBtn.classList.add('hidden');
   currentDictionaryWord = null;
   currentLoadedLesson = null;
+  currentSourceText = null;
+  updateAddCardBtn(null);
   setInputPanelCollapsed(false);
   if (dom.inputPanelToggle) dom.inputPanelToggle.classList.add('hidden');
   currentResponseText = '';
@@ -481,6 +525,9 @@ function renderInputs(inputs) {
   if (currentModule.id === 'diccionario') {
     renderDictionaryHistorySection(dom.dynamicInputs);
   }
+  if (currentModule.deckType) {
+    renderDeckSection(dom.dynamicInputs, currentModule.deckType);
+  }
 }
 
 function setupEvents() {
@@ -565,7 +612,7 @@ function setupEvents() {
         ? rawTitle.substring(0, 35) + '...'
         : rawTitle;
       
-      await executePrompt(apiKey, prompt, module, isCurrent, lessonTitle);
+      await executePrompt(apiKey, prompt, module, isCurrent, lessonTitle, data.input_texto ?? null);
     } finally {
       if (isCurrent()) {
         requestInFlight = false;
@@ -588,6 +635,7 @@ function setupEvents() {
   
   // Save Lesson
   dom.saveBtn.addEventListener('click', saveCurrentLesson);
+  if (dom.addCardBtn) dom.addCardBtn.addEventListener('click', addCurrentCardToDeck);
 
   // Favorite Button
   if (dom.favoriteBtn) {
@@ -636,7 +684,7 @@ function setupEvents() {
 
 // `module` e `isCurrent` vienen del envío del formulario: el estado global (módulo actual,
 // texto de respuesta, título) solo se modifica si la petición sigue vigente al llegar la respuesta.
-async function executePrompt(apiKey, prompt, module, isCurrent, lessonTitle) {
+async function executePrompt(apiKey, prompt, module, isCurrent, lessonTitle, sourceText = null) {
   try {
     const responseText = await generateContent(apiKey, prompt, { responseMimeType: module.responseMimeType });
     if (!isCurrent()) return;
@@ -644,6 +692,7 @@ async function executePrompt(apiKey, prompt, module, isCurrent, lessonTitle) {
     currentResponseText = responseText;
     currentLessonTitle = lessonTitle;
     currentLoadedLesson = null;
+    currentSourceText = sourceText;
     
     if (module.id === 'diccionario') {
       try {
@@ -671,6 +720,7 @@ async function executePrompt(apiKey, prompt, module, isCurrent, lessonTitle) {
     dom.saveBtn.classList.remove('hidden');
     dom.copyBtn.classList.remove('hidden');
     if (dom.exportHtmlBtn) dom.exportHtmlBtn.classList.remove('hidden');
+    updateAddCardBtn(module.flashcardType || null);
 
     // Contraer automáticamente la tarjeta de entrada para maximizar el espacio vertical
     const inputEl = dom.dynamicInputs.querySelector('textarea, input[type="text"]');
@@ -909,7 +959,137 @@ function displaySavedDictionaryWord(item) {
   dom.copyBtn.classList.remove('hidden');
   if (dom.exportHtmlBtn) dom.exportHtmlBtn.classList.remove('hidden');
   updateFavoriteBtnUI();
+  updateAddCardBtn('word');
   setInputPanelCollapsed(true, item.entrada_original || item.palabra_raiz);
+}
+
+// ==========================================
+// MAZO PERSONAL DE TARJETAS
+// ==========================================
+// Desde el Traductor (frases) y el Diccionario (palabras) se añaden tarjetas a un mazo personal,
+// creadas con la respuesta ya recibida (sin otra consulta a la IA). Se repasan en
+// Tarjetas de Frases y Tarjetas de Memoria, y se sincronizan como las lecciones.
+
+const DECK_MODULE_BY_TYPE = { word: 'flashcards', phrase: 'flashcards_frases' };
+
+// Tarjeta que corresponde a lo que se muestra ahora (null si no se puede crear)
+function buildCurrentCard() {
+  if (currentCardType === 'word') {
+    let data = currentDictionaryWord && currentDictionaryWord.data;
+    if (!data && currentResponseText) {
+      try { data = cleanAndParseJSON(currentResponseText); } catch { data = null; }
+    }
+    return makeWordCard(data);
+  }
+  if (currentCardType === 'phrase') {
+    const pair = extractTranslationPair(dom.outputContent, currentSourceText);
+    return pair ? makePhraseCard(pair.fr, pair.es) : null;
+  }
+  return null;
+}
+
+function updateAddCardBtn(type) {
+  currentCardType = type || null;
+  const btn = dom.addCardBtn;
+  if (!btn) return;
+  if (!currentCardType) {
+    btn.classList.add('hidden');
+    return;
+  }
+  const card = buildCurrentCard();
+  const inDeck = Boolean(card) && getSavedFlashcards().some(c => c.id === card.id);
+  const deckName = getModuleTitle(DECK_MODULE_BY_TYPE[currentCardType]);
+  btn.classList.remove('hidden');
+  btn.classList.toggle('active', inDeck);
+  btn.title = inDeck ? `Ya está en tu mazo de ${deckName}` : `Añadir a mis ${deckName}`;
+  btn.innerHTML = `<span class="material-symbols-outlined">${inDeck ? 'library_add_check' : 'library_add'}</span>`;
+}
+
+function addCurrentCardToDeck() {
+  const card = buildCurrentCard();
+  if (!card) {
+    alert(currentCardType === 'phrase'
+      ? `No se pudo crear la tarjeta: no se encontró la frase en francés y su traducción, o superan los ${CARD_TEXT_MAX} caracteres.`
+      : 'No se pudo crear la tarjeta con esta palabra.');
+    return;
+  }
+  if (card.fr.length > CARD_TEXT_MAX || card.es.length > CARD_TEXT_MAX) {
+    alert(`El texto es demasiado largo para una tarjeta (máximo ${CARD_TEXT_MAX} caracteres). Traduce una frase más corta.`);
+    return;
+  }
+  const cards = getSavedFlashcards();
+  if (!cards.some(c => c.id === card.id)) {
+    setSavedFlashcards([card, ...cards]);
+    if (currentUser) uploadFlashcard(currentUser.uid, card);
+  }
+  updateAddCardBtn(currentCardType);
+}
+
+function deleteDeckCard(cardId) {
+  setSavedFlashcards(getSavedFlashcards().filter(c => c.id !== cardId));
+  if (currentUser) {
+    const syncedKey = `syncedFlashcardIds_${currentUser.uid}`;
+    const synced = getSyncedIds(syncedKey);
+    synced.delete(cardId);
+    setSyncedIds(syncedKey, synced);
+    deleteFlashcardFromCloud(currentUser.uid, cardId).catch(e => console.error("Error al eliminar la tarjeta de la nube:", e));
+  }
+  if (currentModule && currentModule.deckType) renderDeckSection(dom.dynamicInputs, currentModule.deckType);
+  updateAddCardBtn(currentCardType);
+}
+
+// Muestra las tarjetas como un mazo para repasar (mismo formato que las que genera la IA)
+function reviewDeck(cards, title) {
+  const html = renderDeckHTML(cards);
+  currentResponseText = html;
+  currentLessonTitle = title;
+  currentLoadedLesson = null;
+  dom.outputContent.innerHTML = sanitizeHtml(processFrenchText(html));
+  dom.saveBtn.classList.remove('hidden');
+  dom.copyBtn.classList.remove('hidden');
+  if (dom.exportHtmlBtn) dom.exportHtmlBtn.classList.remove('hidden');
+  setInputPanelCollapsed(true, title);
+}
+
+function renderDeckSection(container, type) {
+  const existing = container.querySelector('.deck-section');
+  if (existing) existing.remove();
+
+  const cards = getSavedFlashcards().filter(c => c.type === type);
+  const deckTitle = `Mi mazo de ${getModuleTitle(DECK_MODULE_BY_TYPE[type])}`;
+  const source = type === 'word' ? 'el Diccionario' : 'el Traductor';
+
+  const section = document.createElement('div');
+  section.className = 'dict-history-container deck-section';
+  section.innerHTML = `
+    <div class="dict-history-header">
+      <span class="dict-history-title">
+        <span class="material-symbols-outlined">style</span> Mi mazo (${cards.length})
+      </span>
+      ${cards.length ? '<button type="button" class="deck-review-btn"><span class="material-symbols-outlined">play_arrow</span> Repasar mi mazo</button>' : ''}
+    </div>
+    ${cards.length ? '<div class="dict-history-chips"></div>' : `<p class="dict-empty-history">Aún no tienes tarjetas. Añádelas desde ${source} con el botón <span class="material-symbols-outlined deck-hint-icon">library_add</span>.</p>`}
+  `;
+
+  const chips = section.querySelector('.dict-history-chips');
+  cards.forEach(card => {
+    const label = type === 'word' ? card.fr : card.es;
+    const chip = document.createElement('div');
+    chip.className = 'dict-chip';
+    chip.innerHTML = `
+      <button type="button" class="dict-chip-open" title="${escapeHtml(`Ver tarjeta: ${label}`)}"><span>${escapeHtml(label.length > 40 ? `${label.slice(0, 40)}…` : label)}</span></button>
+      <button type="button" class="material-symbols-outlined dict-chip-delete" title="Quitar de mi mazo"
+        aria-label="${escapeHtml(`Quitar ${label} de mi mazo`)}">close</button>
+    `;
+    chip.querySelector('.dict-chip-open').addEventListener('click', () => reviewDeck([card], label));
+    chip.querySelector('.dict-chip-delete').addEventListener('click', () => deleteDeckCard(card.id));
+    chips.appendChild(chip);
+  });
+
+  const reviewBtn = section.querySelector('.deck-review-btn');
+  if (reviewBtn) reviewBtn.addEventListener('click', () => reviewDeck(cards, deckTitle));
+
+  container.appendChild(section);
 }
 
 // ==========================================
@@ -1023,6 +1203,7 @@ function loadLesson(lesson) {
     currentLessonTitle = lesson.title || lessonFolderName(lesson) || 'Lección guardada';
     currentLoadedLesson = lesson;
     currentDictionaryWord = null;
+    currentSourceText = null;
     updateFavoriteBtnUI();
     
     const moduleId = resolveLessonModuleId(lesson);
@@ -1065,6 +1246,7 @@ function loadLesson(lesson) {
     dom.saveBtn.classList.add('hidden'); // Ya está guardada
     dom.copyBtn.classList.remove('hidden'); // Permitir copiar lecciones cargadas
     if (dom.exportHtmlBtn) dom.exportHtmlBtn.classList.remove('hidden');
+    updateAddCardBtn(isDict ? 'word' : (findModule(moduleId)?.flashcardType || null));
     
     if(window.innerWidth <= 768) {
         closeSidebar();
@@ -1144,17 +1326,19 @@ function exportToInteractiveHTML() {
 function exportLessons() {
     const lessons = getSavedLessons();
     const dictionary = getSavedDictionaryWords();
+    const flashcards = getSavedFlashcards();
 
-    if (lessons.length === 0 && dictionary.length === 0) {
-        alert("No tienes lecciones ni palabras del diccionario guardadas para exportar.");
+    if (lessons.length === 0 && dictionary.length === 0 && flashcards.length === 0) {
+        alert("No tienes lecciones, palabras del diccionario ni tarjetas guardadas para exportar.");
         return;
     }
 
     const payload = {
-        version: 2,
+        version: 3,
         exportedAt: new Date().toISOString(),
         lessons,
-        dictionary
+        dictionary,
+        flashcards
     };
 
     // Patrón moderno: no inserta nada en el DOM
@@ -1177,13 +1361,15 @@ function importLessons(e) {
             const parsed = JSON.parse(evt.target.result);
             let rawLessons = [];
             let rawDictionary = [];
+            let rawFlashcards = [];
 
             // Compatibilidad retroactiva: array plano (v1) u objeto estructurado (v2)
             if (Array.isArray(parsed)) {
                 rawLessons = parsed;
-            } else if (parsed && typeof parsed === 'object' && (Array.isArray(parsed.lessons) || Array.isArray(parsed.dictionary))) {
+            } else if (parsed && typeof parsed === 'object' && (Array.isArray(parsed.lessons) || Array.isArray(parsed.dictionary) || Array.isArray(parsed.flashcards))) {
                 rawLessons = Array.isArray(parsed.lessons) ? parsed.lessons : [];
                 rawDictionary = Array.isArray(parsed.dictionary) ? parsed.dictionary : [];
+                rawFlashcards = Array.isArray(parsed.flashcards) ? parsed.flashcards : [];
             } else {
                 throw new Error("El archivo no contiene un respaldo válido.");
             }
@@ -1224,7 +1410,11 @@ function importLessons(e) {
                 })
                 .filter(Boolean);
 
-            if ((rawLessons.length > 0 || rawDictionary.length > 0) && validImportedLessons.length === 0 && validImportedDict.length === 0) {
+            // 3. Validar las tarjetas del mazo personal
+            const validImportedCards = rawFlashcards.map(sanitizeImportedCard).filter(Boolean);
+
+            if ((rawLessons.length > 0 || rawDictionary.length > 0 || rawFlashcards.length > 0)
+                && validImportedLessons.length === 0 && validImportedDict.length === 0 && validImportedCards.length === 0) {
                 throw new Error("El formato de los datos no es compatible.");
             }
             
@@ -1254,13 +1444,21 @@ function importLessons(e) {
                 setSavedDictionaryWords(mergedDict);
             }
 
+            const existingCards = getSavedFlashcards();
+            const newlyAddedCards = validImportedCards.filter(card => !existingCards.some(ext => ext.id === card.id));
+            if (newlyAddedCards.length > 0) {
+                setSavedFlashcards([...existingCards, ...newlyAddedCards]);
+            }
+
             // Sincronizar los nuevos datos importados con Firebase si el usuario inició sesión
             if (currentUser) {
                 newlyAddedLessons.forEach(lesson => uploadLesson(currentUser.uid, lesson));
                 newlyAddedDict.forEach(wordItem => uploadDictionaryWord(currentUser.uid, wordItem));
+                newlyAddedCards.forEach(card => uploadFlashcard(currentUser.uid, card));
             }
 
-            alert(`¡Importación exitosa! Se añadieron ${newlyAddedLessons.length} lecciones y ${newlyAddedDict.length} palabras del diccionario.`);
+            alert(`¡Importación exitosa! Se añadieron ${newlyAddedLessons.length} lecciones, ${newlyAddedDict.length} palabras del diccionario y ${newlyAddedCards.length} tarjetas.`);
+            refreshLocalDataViews();
             
             if (currentModule && currentModule.id === 'saved_lessons') {
                 renderSavedLessonsView();

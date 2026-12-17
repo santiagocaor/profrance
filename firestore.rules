@@ -39,6 +39,22 @@ service cloud.firestore {
         && (!('updatedAt' in data) || isValidTimestamp(data.updatedAt));
     }
 
+    // Tarjeta del mazo personal: { id, type, fr, es, pronunciation?, examples?, updatedAt? }
+    // El id es "w_" (palabra) o "p_" (frase) seguido de un hash de 8 caracteres hexadecimales.
+    // `examples` es una lista de hasta 2 { fr, es } (las reglas no pueden recorrer listas; el tamaño sí se limita).
+    function isValidFlashcard(data, docId) {
+      return data.keys().hasAll(['id', 'type', 'fr', 'es'])
+        && data.keys().hasOnly(['id', 'type', 'fr', 'es', 'pronunciation', 'examples', 'updatedAt'])
+        && data.id == docId
+        && data.id is string && data.id.matches('^[wp]_[0-9a-f]{8}$')
+        && data.type in ['word', 'phrase']
+        && data.fr is string && data.fr.size() > 0 && data.fr.size() <= 1000
+        && data.es is string && data.es.size() > 0 && data.es.size() <= 1000
+        && (!('pronunciation' in data) || (data.pronunciation is string && data.pronunciation.size() <= 200))
+        && (!('examples' in data) || (data.examples is list && data.examples.size() <= 2))
+        && (!('updatedAt' in data) || isValidTimestamp(data.updatedAt));
+    }
+
     // Lecciones guardadas del usuario
     match /users/{userId}/saved_lessons/{lessonId} {
       allow read, delete: if isOwner(userId);
@@ -49,6 +65,12 @@ service cloud.firestore {
     match /users/{userId}/dictionary/{wordId} {
       allow read, delete: if isOwner(userId);
       allow create, update: if isOwner(userId) && isValidDictionaryWord(request.resource.data, wordId);
+    }
+
+    // Mazo personal de tarjetas del usuario
+    match /users/{userId}/flashcards/{cardId} {
+      allow read, delete: if isOwner(userId);
+      allow create, update: if isOwner(userId) && isValidFlashcard(request.resource.data, cardId);
     }
 
     // Cualquier otra colección o documento queda denegado, incluida users/{uid}/settings,

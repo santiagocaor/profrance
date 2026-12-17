@@ -164,6 +164,65 @@ describe('diccionario', () => {
   });
 });
 
+const card = (overrides = {}) => ({
+  id: 'w_1a2b3c4d',
+  type: 'word',
+  fr: 'maison',
+  es: 'casa, hogar',
+  pronunciation: 'me-són',
+  examples: [{ fr: 'Ma maison est petite.', es: 'Mi casa es pequeña.' }],
+  updatedAt: '2026-12-17T10:00:00.000Z',
+  ...overrides
+});
+
+const cardRef = (db, uid, id = 'w_1a2b3c4d') => doc(db, 'users', uid, 'flashcards', id);
+
+describe('mazo de tarjetas', () => {
+  test('el dueño puede crear, leer, actualizar y borrar una tarjeta', async () => {
+    const db = dbAs(OWNER);
+    await assertSucceeds(setDoc(cardRef(db, OWNER), card()));
+    await assertSucceeds(getDoc(cardRef(db, OWNER)));
+    await assertSucceeds(setDoc(cardRef(db, OWNER), card({ es: 'casa' })));
+    await assertSucceeds(deleteDoc(cardRef(db, OWNER)));
+  });
+
+  test('una tarjeta de frase solo necesita id, type, fr y es', async () => {
+    const id = 'p_0f0f0f0f';
+    await assertSucceeds(setDoc(cardRef(dbAs(OWNER), OWNER, id), { id, type: 'phrase', fr: 'Bonjour', es: 'Hola' }));
+  });
+
+  test('otro usuario y sin sesión no tienen acceso', async () => {
+    await seed('users/alice/flashcards/w_1a2b3c4d', card());
+    await assertFails(getDoc(cardRef(dbAs(OTHER), OWNER)));
+    await assertFails(setDoc(cardRef(dbAs(OTHER), OWNER), card()));
+    await assertFails(deleteDoc(cardRef(dbAs(OTHER), OWNER)));
+    await assertFails(getDoc(cardRef(dbAs(null), OWNER)));
+  });
+
+  test('el id debe coincidir con el documento y tener el formato w_/p_ + 8 hex', async () => {
+    const db = dbAs(OWNER);
+    await assertFails(setDoc(cardRef(db, OWNER), card({ id: 'w_ffffffff' })));
+    await assertFails(setDoc(cardRef(db, OWNER, 'maison'), card({ id: 'maison' })));
+    await assertFails(setDoc(cardRef(db, OWNER, 'x_1a2b3c4d'), card({ id: 'x_1a2b3c4d' })));
+  });
+
+  test('se rechazan campos desconocidos y tipos no previstos', async () => {
+    const db = dbAs(OWNER);
+    await assertFails(setDoc(cardRef(db, OWNER), card({ extra: true })));
+    await assertFails(setDoc(cardRef(db, OWNER), card({ type: 'verb' })));
+  });
+
+  test('se aplican tipos y tamaños', async () => {
+    const db = dbAs(OWNER);
+    await assertFails(setDoc(cardRef(db, OWNER), card({ fr: '' })));
+    await assertFails(setDoc(cardRef(db, OWNER), card({ es: 'a'.repeat(1001) })));
+    await assertFails(setDoc(cardRef(db, OWNER), card({ pronunciation: 'a'.repeat(201) })));
+    await assertFails(setDoc(cardRef(db, OWNER), card({ examples: [{}, {}, {}] })));
+    await assertFails(setDoc(cardRef(db, OWNER), card({ examples: 'texto' })));
+    await assertSucceeds(setDoc(cardRef(db, OWNER), card({ es: 'a'.repeat(1000) })));
+  });
+});
+
 describe('colecciones no previstas', () => {
   test('settings queda cerrada (la app no la usa)', async () => {
     const db = dbAs(OWNER);

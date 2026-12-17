@@ -1560,6 +1560,35 @@ body {
   font-variation-settings: 'FILL' 1;
 }
 
+/* Botón "Añadir a mis tarjetas": verde cuando la tarjeta ya está en el mazo */
+#add-card-btn.active {
+  background: #dcfce7;
+  color: #15803d;
+  border-color: #86efac;
+}
+
+/* --- MAZO PERSONAL (Tarjetas de Memoria / Tarjetas de Frases) --- */
+.deck-review-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.45rem 0.9rem;
+  border: 1px solid var(--md-sys-color-primary);
+  border-radius: var(--radius-full);
+  background: var(--md-sys-color-primary-container);
+  color: var(--md-sys-color-on-primary-container);
+  font: inherit;
+  font-size: 0.85rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.deck-review-btn .material-symbols-outlined,
+.deck-hint-icon {
+  font-size: 1.05rem;
+  vertical-align: middle;
+}
+
 /* ==========================================================================
    HISTORIAL RÁPIDO DE PALABRAS DEL DICCIONARIO
    ========================================================================== */

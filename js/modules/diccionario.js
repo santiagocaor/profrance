@@ -1,5 +1,6 @@
 export const diccionarioModule = {
   id: 'diccionario',
+  flashcardType: 'word',
   title: 'Diccionario',
   icon: 'menu_book',
   description: 'Búsqueda lingüística completa con significados, fonética, expresiones, sinónimos y micro-historias.',

@@ -1,5 +1,6 @@
 export const flashcardsModule = {
   id: 'flashcards',
+  deckType: 'word',
   title: 'Tarjetas de Memoria',
   icon: 'style',
   description: 'Genera tarjetas de repaso fonético-contextuales.',
