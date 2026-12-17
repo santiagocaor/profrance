@@ -1,3 +1,5 @@
+import { userText } from '../prompts.js';
+
 export const conjugadorModule = {
   id: 'conjugador',
   title: 'Conjugador',
@@ -40,7 +42,9 @@ export const conjugadorModule = {
     }
   ],
   generatePrompt: (data) => `Actúa como un profesor nativo y experto lingüista de francés.
-El usuario desea conjugar el verbo: '${data.input_verbo}' en el tiempo/modo: '${data.input_tiempo}'.
+El usuario desea conjugar este verbo en el tiempo/modo: '${data.input_tiempo}'.
+${userText('verbo_usuario', data.input_verbo)}
+Si el verbo llega conjugado, con erratas o sin acentos, conjuga su infinitivo correcto e indícalo en la Ficha del Verbo. Si es pronominal (se lever, s'appeler…), conjúgalo con su pronombre reflexivo en cada fila. Si el tiempo usa être como auxiliar, respeta la concordancia del participio en cada pronombre.
 
 REGLAS Y ESTRUCTURA DE RESPUESTA EN MARKDOWN:
 ### <span class="material-symbols-outlined">info</span> Ficha del Verbo

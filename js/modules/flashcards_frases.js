@@ -1,8 +1,11 @@
+import { userText } from '../prompts.js';
+
 export const flashcardsFrasesModule = {
   id: 'flashcards_frases',
   deckType: 'phrase',
   title: 'Tarjetas de Frases',
   icon: 'auto_awesome_motion',
+  adaptsToLevel: true,
   description: 'Genera tarjetas de memoria 3D con la frase en español al frente y en francés al reverso.',
   inputs: [
     { 
@@ -12,7 +15,9 @@ export const flashcardsFrasesModule = {
       placeholder: 'Escribe las frases en español o francés, o situaciones cotidianas. Ej:\n- ¿Me puedes traer la cuenta, por favor?\n- No entiendo lo que estás diciendo\n- Tengo mucha prisa hoy\n- ¿A qué hora abre la tienda?' 
     }
   ],
-  generatePrompt: (data) => `Convierte esta lista de frases o situaciones en un mazo de tarjetas de memoria 3D: '${data.input_frases}'.
+  generatePrompt: (data) => `Convierte esta lista de frases o situaciones en un mazo de tarjetas de memoria 3D (una tarjeta por elemento, máximo 15):
+${userText('lista_usuario', data.input_frases)}
+Si un elemento está en francés, pon su traducción al español en el frente y el francés original (corregido si tiene errores) al reverso. Si es una situación (ej.: "pedir la cuenta"), escribe en el frente una frase típica en español para esa situación.
 
 Instrucciones estrictas de formato y contenido:
 1. En la PRIMERA CARA (Front): Escribe ÚNICAMENTE la frase en ESPAÑOL.

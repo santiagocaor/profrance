@@ -31,6 +31,16 @@
       </nav>
 
       <div class="settings">
+        <label for="user-level">Mi nivel de francés:</label>
+        <select id="user-level" title="La IA adapta explicaciones, ejemplos y ejercicios a tu nivel">
+          <option value="">Sin indicar</option>
+          <option value="A1">A1 · Principiante</option>
+          <option value="A2">A2 · Básico</option>
+          <option value="B1">B1 · Intermedio</option>
+          <option value="B2">B2 · Intermedio alto</option>
+          <option value="C1">C1 · Avanzado</option>
+          <option value="C2">C2 · Experto</option>
+        </select>
         <label for="api-key">Gemini API Key:</label>
         <input type="password" id="api-key" placeholder="Pega tu API Key aquí">
         <div class="settings-actions" style="margin-top: 0.8rem; display: flex; gap: 0.5rem;">
@@ -130,6 +140,13 @@
           <div id="output-content" class="markdown-body">
             <p class="placeholder-text">La respuesta aparecerá aquí...</p>
           </div>
+          <section id="practice-box" class="practice-box hidden" aria-labelledby="practice-title">
+            <h3 id="practice-title"><span class="material-symbols-outlined">edit_note</span> Responde y corrige</h3>
+            <p class="practice-hint">Escribe tus respuestas (una por línea, en el mismo orden) y la IA te dirá qué está bien y qué corregir.</p>
+            <textarea id="practice-answers" rows="5" placeholder="1. ...&#10;2. ...&#10;3. ..."></textarea>
+            <button type="button" id="practice-check-btn" class="btn-practice"><span class="material-symbols-outlined">fact_check</span> Corregir mis respuestas</button>
+            <div id="practice-result" class="markdown-body" aria-live="polite"></div>
+          </section>
           <div id="loading" class="loading hidden">Pensando...</div>
         </div>
       </div>

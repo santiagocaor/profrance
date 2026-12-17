@@ -212,6 +212,9 @@ export function exportDirectHTML(lessonTitle, moduleTitle, contentHtml, triggerB
       border-radius: 12px;
       overflow: hidden;
     }
+    .answer-reveal { margin: 1.2rem 0; border: 1px solid #ddd; border-radius: 12px; }
+    .answer-reveal > summary { display: flex; align-items: center; gap: 0.4rem; min-height: 44px; padding: 0.6rem 1rem; font-weight: 600; cursor: pointer; }
+    .answer-reveal > :not(summary) { margin-left: 1rem; margin-right: 1rem; }
     @media (max-width: 768px) {
       .markdown-body table { display: block; width: max-content; max-width: 100%; overflow-x: auto; }
     }

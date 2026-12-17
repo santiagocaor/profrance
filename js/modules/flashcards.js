@@ -1,13 +1,18 @@
+import { userText } from '../prompts.js';
+
 export const flashcardsModule = {
   id: 'flashcards',
   deckType: 'word',
   title: 'Tarjetas de Memoria',
   icon: 'style',
+  adaptsToLevel: true,
   description: 'Genera tarjetas de repaso fonético-contextuales.',
   inputs: [
     { id: 'input_lista', label: 'Lista de palabras (hasta 20)', type: 'textarea', placeholder: 'Palabra 1, Palabra 2...' }
   ],
-  generatePrompt: (data) => `Convierte esta lista de palabras en un mazo de tarjetas 3D: '${data.input_lista}'.
+  generatePrompt: (data) => `Convierte esta lista de palabras en un mazo de tarjetas 3D (una tarjeta por palabra, máximo 20, sin repetir):
+${userText('lista_usuario', data.input_lista)}
+Si una palabra llega en español, crea la tarjeta con su equivalente en francés. Si llega conjugada o en plural, usa su forma base. Para sustantivos, escribe el artículo (le, la, l', un, une) delante de la palabra en francés para mostrar el género.
 Reglas estrictas de formato y brevedad:
 1. NO escribas explicaciones, notas de Quebec, comentarios entre paréntesis, asteriscos (*) ni texto fuera del HTML.
 2. En "flashcard-translation": escribe ÚNICAMENTE de 1 a 3 traducciones cortas separadas por comas (máximo 5 palabras en total; ej: "Manta, cobija, portada"). NUNCA escribas párrafos ni notas aquí.
