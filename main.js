@@ -63,6 +63,17 @@ let unsubscribeCloudSync = null;
 let unsubscribeDictSync = null;
 let currentDictionaryWord = null;
 
+// Control de peticiones a Gemini: cada envío recibe un id; al cambiar de módulo se invalida,
+// de modo que una respuesta que llegue tarde se descarta en vez de pintarse en otro módulo.
+let activeRequestId = 0;
+let requestInFlight = false;
+
+function cancelActiveRequest() {
+  activeRequestId++;
+  requestInFlight = false;
+  setLoading(false);
+}
+
 // Feedback temporal seguro en botones de acción (evita atascarse en check_circle con doble clic)
 function showButtonFeedback(btn, durationMs = 2000) {
   if (!btn) return;
@@ -573,6 +584,7 @@ function selectModule(id) {
   currentResponseText = '';
   chatHistory = [];
   chatSessionId++;
+  cancelActiveRequest();
 
   // Render Inputs
   renderInputs(currentModule.inputs);
@@ -721,7 +733,10 @@ function renderInputs(inputs) {
 function setupEvents() {
   dom.form.addEventListener('submit', async (e) => {
     e.preventDefault();
-    
+
+    // Evitar envíos dobles (Ctrl+Enter usa requestSubmit(), que ignora el botón deshabilitado)
+    if (requestInFlight) return;
+
     const formData = new FormData(dom.form);
     const data = Object.fromEntries(formData.entries());
     
@@ -739,62 +754,71 @@ function setupEvents() {
     // Guardar la key al usarla
     localStorage.setItem('geminiApiKey', apiKey);
 
-    // --- LÓGICA DE GROUNDING (CEFR) solo para módulos que lo usan ---
-    if (data.input_nivel && ['chat', 'lectura', 'dialogo'].includes(currentModule.id)) {
-        try {
-            const levelFileUrl = `./data/levels/Niveau_${data.input_nivel}.md`;
-            const response = await fetch(levelFileUrl);
-            if (response.ok) {
-                data.level_context = await response.text();
-            } else {
-                console.warn(`No se pudo cargar el archivo de nivel: ${levelFileUrl}`);
-            }
-        } catch (e) {
-            console.error("Error al cargar el archivo de nivel:", e);
-        }
-    }
-    // ----------------------------------
+    // El módulo y la petición se fijan al inicio: si el usuario cambia de módulo mientras se espera,
+    // isCurrent() pasa a ser false y el resultado se descarta.
+    const module = currentModule;
+    const requestId = ++activeRequestId;
+    const isCurrent = () => requestId === activeRequestId;
+    requestInFlight = true;
+    setLoading(true);
 
-    if (currentModule.id === 'chat') {
-        chatHistory = [];
-        currentChatLevel = data.input_nivel;
-        currentChatTopic = data.input_tema;
-        const sessionAtStart = ++chatSessionId;
-        
-        try {
-            setLoading(true);
-            const prompt = currentModule.generatePrompt(data);
-            const greeting = await generateContent(apiKey, prompt);
-            if (sessionAtStart !== chatSessionId || currentModule.id !== 'chat') return;
-            
-            chatHistory.push({ role: 'AI', text: greeting });
-            renderChatInterface(apiKey);
-        } catch (error) {
-            if (sessionAtStart !== chatSessionId) return;
-            dom.outputContent.innerHTML = `<div class="error-message">Error: ${escapeHtml(error.message)}</div>`;
-        } finally {
-            if (sessionAtStart === chatSessionId) {
-                setLoading(false);
-            }
-        }
-        return;
+    try {
+      // --- LÓGICA DE GROUNDING (CEFR) solo para módulos que lo usan ---
+      if (data.input_nivel && ['chat', 'lectura', 'dialogo'].includes(module.id)) {
+          try {
+              const levelFileUrl = `./data/levels/Niveau_${data.input_nivel}.md`;
+              const response = await fetch(levelFileUrl);
+              if (response.ok) {
+                  data.level_context = await response.text();
+              } else {
+                  console.warn(`No se pudo cargar el archivo de nivel: ${levelFileUrl}`);
+              }
+          } catch (e) {
+              console.error("Error al cargar el archivo de nivel:", e);
+          }
+          if (!isCurrent()) return;
+      }
+      // ----------------------------------
+
+      if (module.id === 'chat') {
+          chatHistory = [];
+          currentChatLevel = data.input_nivel;
+          currentChatTopic = data.input_tema;
+          // Invalida los mensajes en curso del chat anterior (ver sendChatMessage)
+          chatSessionId++;
+          
+          try {
+              const prompt = module.generatePrompt(data);
+              const greeting = await generateContent(apiKey, prompt);
+              if (!isCurrent()) return;
+              
+              chatHistory.push({ role: 'AI', text: greeting });
+              renderChatInterface(apiKey);
+          } catch (error) {
+              if (!isCurrent()) return;
+              dom.outputContent.innerHTML = `<div class="error-message">Error: ${escapeHtml(error.message)}</div>`;
+          }
+          return;
+      }
+      
+      const prompt = module.generatePrompt(data);
+      
+      // Auto-generar título basado en el input más relevante del módulo
+      const verboTitle = data.input_verbo
+        ? `${data.input_verbo}${data.input_tiempo ? ` — ${data.input_tiempo}` : ''}`
+        : '';
+      const rawTitle = verboTitle || data.input_palabra || data.input_tema || data.input_lista || data.input_frases || data.input_regla || data.input_estudio || data.input_texto || module.title;
+      const lessonTitle = (rawTitle.length > 35 && rawTitle !== module.title)
+        ? rawTitle.substring(0, 35) + '...'
+        : rawTitle;
+      
+      await executePrompt(apiKey, prompt, module, isCurrent, lessonTitle);
+    } finally {
+      if (isCurrent()) {
+        requestInFlight = false;
+        setLoading(false);
+      }
     }
-    
-    const prompt = currentModule.generatePrompt(data);
-    currentLoadedLessonModule = null;
-    
-    // Auto-generar título basado en el input más relevante del módulo
-    const verboTitle = data.input_verbo
-      ? `${data.input_verbo}${data.input_tiempo ? ` — ${data.input_tiempo}` : ''}`
-      : '';
-    let rawTitle = verboTitle || data.input_palabra || data.input_tema || data.input_lista || data.input_frases || data.input_regla || data.input_estudio || data.input_texto || currentModule.title;
-    if (rawTitle.length > 35 && rawTitle !== currentModule.title) {
-        currentLessonTitle = rawTitle.substring(0, 35) + '...';
-    } else {
-        currentLessonTitle = rawTitle;
-    }
-    
-    await executePrompt(apiKey, prompt);
   });
   
   // Mobile Menu & Backdrop
@@ -857,15 +881,18 @@ function setupEvents() {
   });
 }
 
-async function executePrompt(apiKey, prompt) {
+// `module` e `isCurrent` vienen del envío del formulario: el estado global (módulo actual,
+// texto de respuesta, título) solo se modifica si la petición sigue vigente al llegar la respuesta.
+async function executePrompt(apiKey, prompt, module, isCurrent, lessonTitle) {
   try {
-    setLoading(true);
-    
     const responseText = await generateContent(apiKey, prompt);
+    if (!isCurrent()) return;
+
     currentResponseText = responseText;
+    currentLessonTitle = lessonTitle;
+    currentLoadedLessonModule = null;
     
-    // Check if marked is loaded globally
-    if (currentModule.id === 'diccionario') {
+    if (module.id === 'diccionario') {
       try {
         const data = cleanAndParseJSON(responseText);
         currentResponseText = JSON.stringify(data, null, 2);
@@ -881,8 +908,8 @@ async function executePrompt(apiKey, prompt) {
         dom.outputContent.innerHTML = `<div class="error-message">Error parseando respuesta: ${escapeHtml(e.message)}</div>`;
       }
     } else if (typeof marked !== 'undefined') {
-      if (currentModule.id === 'lectura' || currentModule.id === 'dialogo' || currentModule.id === 'analizador') {
-        dom.outputContent.innerHTML = renderLecturaLayout(responseText, currentModule.id);
+      if (module.id === 'lectura' || module.id === 'dialogo' || module.id === 'analizador') {
+        dom.outputContent.innerHTML = renderLecturaLayout(responseText, module.id);
       } else {
         const html = processFrenchText(marked.parse(preprocessMarkdown(responseText)));
         dom.outputContent.innerHTML = sanitizeHtml(html);
@@ -902,6 +929,7 @@ async function executePrompt(apiKey, prompt) {
     setInputPanelCollapsed(true, userText);
 
   } catch (error) {
+    if (!isCurrent()) return;
     const errorMsg = error?.message || 'Error desconocido';
     let modelsInfoHtml = '';
 
@@ -925,11 +953,10 @@ async function executePrompt(apiKey, prompt) {
         } catch(e) {
             console.error("Error fetching models:", e);
         }
+        if (!isCurrent()) return;
     }
 
     dom.outputContent.innerHTML = `<div style="color: var(--error-text);"><strong>Error:</strong> ${escapeHtml(errorMsg)}${modelsInfoHtml}</div>`;
-  } finally {
-    setLoading(false);
   }
 }
 
@@ -2020,7 +2047,8 @@ function renderChatInterface(apiKey) {
     // Eventos del input
     btn.addEventListener('click', () => sendChatMessage(apiKey));
     input.addEventListener('keydown', (e) => {
-        if(e.key === 'Enter') {
+        // isComposing: no enviar mientras se confirma un carácter con un teclado IME
+        if (e.key === 'Enter' && !e.isComposing) {
             sendChatMessage(apiKey);
         }
     });
