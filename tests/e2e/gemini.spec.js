@@ -1,0 +1,86 @@
+import { test, expect, API_KEY } from './fixtures.js';
+
+const requestBody = (call) => JSON.parse(call.body);
+
+test.describe('Cliente de Gemini', () => {
+  test('la API Key viaja en la cabecera x-goog-api-key y no en la URL', async ({ app, gemini }) => {
+    gemini.reply('### Traducción\nBonjour');
+    await app.generate('traductor', 'input_texto', 'hola');
+
+    await expect(app.output()).toContainText('Bonjour');
+    expect(gemini.calls).toHaveLength(1);
+    expect(gemini.calls[0].url).not.toContain(API_KEY);
+    expect(gemini.calls[0].url).not.toContain('key=');
+    expect(gemini.calls[0].headers['x-goog-api-key']).toBe(API_KEY);
+  });
+
+  test('el Diccionario pide JSON nativo y el resto de módulos no', async ({ app, gemini }) => {
+    gemini.reply('### Traducción\nBonjour');
+    await app.generate('traductor', 'input_texto', 'hola');
+    expect(requestBody(gemini.calls[0]).generationConfig.responseMimeType).toBeUndefined();
+
+    gemini.reply(JSON.stringify({ entrada_original: 'chat', palabra_raiz: 'chat', traducciones: [{ significado: 'gato' }] }));
+    await app.generate('diccionario', 'input_palabra', 'chat');
+    expect(requestBody(gemini.calls[1]).generationConfig.responseMimeType).toBe('application/json');
+    await expect(app.output()).toContainText('gato');
+  });
+
+  test('un 400 se informa sin probar otros modelos', async ({ app, gemini }) => {
+    gemini.fail(400, 'User location is not supported');
+    await app.generate('traductor', 'input_texto', 'hola');
+
+    await expect(app.output()).toContainText('User location is not supported');
+    expect(gemini.calls).toHaveLength(1);
+  });
+
+  test('un 503 prueba los tres modelos antes de rendirse', async ({ app, gemini }) => {
+    gemini.fail(503);
+    await app.generate('traductor', 'input_texto', 'hola');
+
+    await expect(app.output()).toContainText('Error');
+    expect(gemini.calls).toHaveLength(3);
+    expect(new Set(gemini.calls.map(c => c.url)).size).toBe(3);
+  });
+
+  test('tras un 503 se recupera con el siguiente modelo', async ({ app, gemini }) => {
+    gemini.reply('### Traducción\nSalut');
+    gemini.failOnce(503);
+    await app.generate('traductor', 'input_texto', 'hola');
+
+    await expect(app.output()).toContainText('Salut');
+    expect(gemini.calls).toHaveLength(2);
+    expect(gemini.calls[0].url).not.toBe(gemini.calls[1].url);
+  });
+
+  test('si ningún modelo existe (404) muestra los disponibles', async ({ app, gemini }) => {
+    gemini.fail(404, 'models/x is not found for API version v1beta');
+    gemini.models = [{ name: 'models/gemini-test-model', supportedGenerationMethods: ['generateContent'] }];
+    await app.generate('traductor', 'input_texto', 'hola');
+
+    await expect(app.output()).toContainText('gemini-test-model');
+    expect(gemini.calls).toHaveLength(4);
+    const listCall = gemini.calls[3];
+    expect(listCall.method).toBe('GET');
+    expect(listCall.url).toMatch(/\/v1beta\/models$/);
+    expect(listCall.headers['x-goog-api-key']).toBe(API_KEY);
+  });
+
+  test.describe('tiempo máximo', () => {
+    test.use({ fakeClock: true });
+
+    test('a los 60 s se corta la petición sin probar otros modelos', async ({ app, gemini, page }) => {
+      gemini.hang();
+      await app.submit('traductor', 'input_texto', 'hola');
+      await expect(page.locator('#loading')).toBeVisible();
+
+      await page.clock.fastForward(59_000);
+      await expect(page.locator('#loading')).toBeVisible();
+
+      await page.clock.fastForward(2_000);
+      await app.waitIdle();
+      await expect(app.output()).toContainText('no respondió en 60 segundos');
+      await expect(page.locator('#submit-btn')).toBeEnabled();
+      expect(gemini.calls).toHaveLength(1);
+    });
+  });
+});
