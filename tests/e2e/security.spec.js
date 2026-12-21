@@ -45,4 +45,17 @@ test.describe('XSS en la salida del modelo', () => {
     await expect(app.output().locator('.fr-word')).toHaveCount(4);
     await expect(app.output().locator('.fr-sentence-play')).toHaveCount(1);
   });
+
+  test('los textos con comillas no añaden atributos a los chips del historial', async ({ app, gemini, page }) => {
+    const evil = 'x" onfocus="window.__pwned=1" autofocus data-evil="1';
+    gemini.reply(JSON.stringify({ entrada_original: evil, palabra_raiz: evil, traducciones: [{ significado: 'casa' }] }));
+    await app.generate('diccionario', 'input_palabra', 'x');
+
+    const openBtn = page.locator('.dict-chip-open').first();
+    await expect(openBtn).toHaveAttribute('title', `Ver detalles de: ${evil}`);
+    await expect(openBtn).toContainText(evil);
+    await expect(page.locator('.dict-chip-delete').first()).toHaveAttribute('aria-label', `Eliminar ${evil} del historial`);
+    await expect(page.locator('[data-evil], [onfocus], [autofocus]')).toHaveCount(0);
+    expect(await pwnedCount(page)).toBe(0);
+  });
 });

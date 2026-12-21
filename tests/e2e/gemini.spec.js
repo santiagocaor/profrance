@@ -82,5 +82,29 @@ test.describe('Cliente de Gemini', () => {
       await expect(page.locator('#submit-btn')).toBeEnabled();
       expect(gemini.calls).toHaveLength(1);
     });
+
+    test('también se corta una respuesta que envía las cabeceras y deja el cuerpo a medias', async ({ app, page }) => {
+      // Respuesta que llega con cabeceras y un trozo del cuerpo, y nunca termina
+      await page.evaluate(() => {
+        const realFetch = window.fetch;
+        window.fetch = (url, options = {}) => {
+          if (!String(url).includes('generativelanguage.googleapis.com')) return realFetch(url, options);
+          const body = new ReadableStream({
+            start(controller) {
+              controller.enqueue(new TextEncoder().encode('{"candidates": [{"content":'));
+              options.signal?.addEventListener('abort', () => controller.error(options.signal.reason));
+            }
+          });
+          return Promise.resolve(new Response(body, { status: 200, headers: { 'Content-Type': 'application/json' } }));
+        };
+      });
+      await app.submit('traductor', 'input_texto', 'hola');
+      await expect(page.locator('#loading')).toBeVisible();
+
+      await page.clock.fastForward(61_000);
+      await app.waitIdle();
+      await expect(app.output()).toContainText('no respondió en 60 segundos');
+      await expect(page.locator('#submit-btn')).toBeEnabled();
+    });
   });
 });

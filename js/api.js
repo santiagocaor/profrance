@@ -33,33 +33,49 @@ class GeminiError extends Error {
 
 // La API Key va en la cabecera x-goog-api-key y no en la URL, donde podría quedar en registros,
 // historiales o herramientas de depuración.
-export function geminiFetch(apiKey, path, options = {}, timeoutMs = REQUEST_TIMEOUT_MS) {
+// El tiempo máximo cubre la petición completa, incluida la lectura del cuerpo: una respuesta
+// que envía las cabeceras y se queda a medias también se cancela.
+// Devuelve { ok, status, data }, con data = cuerpo JSON (null si no es JSON válido).
+export async function geminiFetch(apiKey, path, options = {}, timeoutMs = REQUEST_TIMEOUT_MS) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
-  return fetch(`${API_BASE}/${path}`, {
-    ...options,
-    headers: { ...(options.headers || {}), 'x-goog-api-key': apiKey },
-    signal: controller.signal
-  }).finally(() => clearTimeout(timer));
+  try {
+    const response = await fetch(`${API_BASE}/${path}`, {
+      ...options,
+      headers: { ...(options.headers || {}), 'x-goog-api-key': apiKey },
+      signal: controller.signal
+    });
+    const body = await response.text();
+    let data = null;
+    try {
+      data = JSON.parse(body);
+    } catch (_) {
+      // Cuerpo que no es JSON (p. ej. una página de error 502/503 en HTML)
+    }
+    return { ok: response.ok, status: response.status, data };
+  } catch (error) {
+    // Según el navegador, cortar la lectura del cuerpo puede llegar como TypeError: si saltó el
+    // tiempo máximo, se informa siempre como AbortError
+    if (controller.signal.aborted && error?.name !== 'AbortError') {
+      throw new DOMException('Tiempo máximo agotado', 'AbortError');
+    }
+    throw error;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
-async function readErrorMessage(response) {
-  try {
-    const errorData = await response.json();
-    if (errorData?.error?.message) return errorData.error.message;
-  } catch (_) {
-    // La respuesta de error no es JSON válido (ej. 502/503 HTML)
-  }
-  return `Error HTTP ${response.status} en la solicitud a Gemini`;
+function errorMessageFrom(result) {
+  return result.data?.error?.message || `Error HTTP ${result.status} en la solicitud a Gemini`;
 }
 
 async function requestModel(apiKey, model, prompt, { responseMimeType } = {}) {
   const generationConfig = { temperature: 0.7 };
   if (responseMimeType) generationConfig.responseMimeType = responseMimeType;
 
-  let response;
+  let result;
   try {
-    response = await geminiFetch(apiKey, `models/${model}:generateContent`, {
+    result = await geminiFetch(apiKey, `models/${model}:generateContent`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -77,12 +93,14 @@ async function requestModel(apiKey, model, prompt, { responseMimeType } = {}) {
     throw new GeminiError(`Error de conexión con Gemini: ${error.message}`, { retryable: true });
   }
 
-  if (!response.ok) {
-    const msg = await readErrorMessage(response);
-    throw new GeminiError(msg, { retryable: RETRYABLE_STATUS.has(response.status), status: response.status });
+  if (!result.ok) {
+    throw new GeminiError(errorMessageFrom(result), { retryable: RETRYABLE_STATUS.has(result.status), status: result.status });
   }
 
-  const data = await response.json();
+  const data = result.data;
+  if (!data || typeof data !== 'object') {
+    throw new GeminiError('La API devolvió una respuesta no válida. Intenta de nuevo.', { retryable: true });
+  }
 
   if (!data.candidates || data.candidates.length === 0) {
     const blockReason = data.promptFeedback?.blockReason;

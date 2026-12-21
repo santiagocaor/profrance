@@ -90,6 +90,9 @@ let currentCardType = null;
 // de modo que una respuesta que llegue tarde se descarta en vez de pintarse en otro módulo.
 let activeRequestId = 0;
 let requestInFlight = false;
+// Cuenta de la sesión vista por última vez en onAuthChange (null = sin sesión). Cada petición
+// queda vinculada a la cuenta con la que se inició y se descarta si la sesión cambia.
+let sessionUid = null;
 
 function cancelActiveRequest() {
   activeRequestId++;
@@ -168,6 +171,20 @@ function setupAuth() {
 
   onAuthChange((user) => {
     currentUser = user;
+    const newUid = user ? user.uid : null;
+    if (newUid !== sessionUid) {
+      const previousUid = sessionUid;
+      sessionUid = newUid;
+      if (previousUid) {
+        // Se cerró sesión o se cambió de cuenta: nada de lo que hay en pantalla ni de lo que esté
+        // en curso pertenece a la nueva sesión (respuestas, chat, botón de guardar...)
+        if (currentModule) selectModule(currentModule.id);
+      } else {
+        // De invitado a cuenta: las respuestas pendientes se descartan para que no se guarden
+        // en una cuenta distinta de la que las pidió
+        cancelActiveRequest();
+      }
+    }
     if (user) {
       if (dom.authLoggedOut) dom.authLoggedOut.classList.add('hidden');
       if (dom.authLoggedIn) dom.authLoggedIn.classList.remove('hidden');
@@ -569,7 +586,8 @@ function setupEvents() {
     // isCurrent() pasa a ser false y el resultado se descarta.
     const module = currentModule;
     const requestId = ++activeRequestId;
-    const isCurrent = () => requestId === activeRequestId;
+    const requestUid = sessionUid;
+    const isCurrent = () => requestId === activeRequestId && requestUid === sessionUid;
     requestInFlight = true;
     setLoading(true);
 
@@ -760,10 +778,9 @@ async function executePrompt(apiKey, prompt, module, isCurrent, lessonTitle, sou
     // Si ningún modelo existe para esta API Key (404), listar los disponibles para ayudar al usuario
     if (error?.status === 404) {
         try {
-            const listRes = await geminiFetch(apiKey, 'models', {}, 15000);
-            const listData = await listRes.json();
+            const { data: listData } = await geminiFetch(apiKey, 'models', {}, 15000);
 
-            if (listData.models) {
+            if (listData?.models) {
                 const availableModels = listData.models
                   .filter(m => m.supportedGenerationMethods && m.supportedGenerationMethods.includes('generateContent'))
                   .map(m => m.name.replace('models/', ''))
@@ -918,6 +935,40 @@ function toggleCurrentFavorite() {
   }
 }
 
+// Chip de historial/mazo con dos botones reales (alcanzables con Tab y activables con Enter).
+// Se construye con textContent/setAttribute: los textos vienen de Gemini o de respaldos importados
+// y no deben poder cerrar un atributo ni añadir otros.
+function makeHistoryChip({ text, icon = null, openTitle, deleteTitle, deleteLabel, onOpen, onDelete }) {
+  const chip = document.createElement('div');
+  chip.className = 'dict-chip';
+
+  const openBtn = document.createElement('button');
+  openBtn.type = 'button';
+  openBtn.className = 'dict-chip-open';
+  openBtn.setAttribute('title', openTitle);
+  if (icon) {
+    const iconSpan = document.createElement('span');
+    iconSpan.className = 'material-symbols-outlined dict-chip-star';
+    iconSpan.textContent = icon;
+    openBtn.appendChild(iconSpan);
+  }
+  const textSpan = document.createElement('span');
+  textSpan.textContent = text;
+  openBtn.appendChild(textSpan);
+  openBtn.addEventListener('click', onOpen);
+
+  const deleteBtn = document.createElement('button');
+  deleteBtn.type = 'button';
+  deleteBtn.className = 'material-symbols-outlined dict-chip-delete';
+  deleteBtn.setAttribute('title', deleteTitle);
+  deleteBtn.setAttribute('aria-label', deleteLabel);
+  deleteBtn.textContent = 'close';
+  deleteBtn.addEventListener('click', onDelete);
+
+  chip.append(openBtn, deleteBtn);
+  return chip;
+}
+
 function renderDictionaryHistorySection(container) {
   const existing = container.querySelector('.dict-history-container');
   if (existing) existing.remove();
@@ -942,22 +993,16 @@ function renderDictionaryHistorySection(container) {
 
   words.forEach(item => {
     const label = item.entrada_original || item.palabra_raiz;
-    const chip = document.createElement('div');
-    chip.className = `dict-chip ${item.isFavorite ? 'favorite' : ''}`;
-
-    // Dos botones reales: se puede llegar a ambos con el teclado (Tab) y activarlos con Enter
-    chip.innerHTML = `
-      <button type="button" class="dict-chip-open" title="${escapeHtml(`Ver detalles de: ${label}`)}">
-        <span class="material-symbols-outlined dict-chip-star">${item.isFavorite ? 'star' : 'bookmark_border'}</span>
-        <span>${escapeHtml(label)}</span>
-      </button>
-      <button type="button" class="material-symbols-outlined dict-chip-delete" title="Eliminar del historial"
-        aria-label="${escapeHtml(`Eliminar ${label} del historial`)}">close</button>
-    `;
-
-    chip.querySelector('.dict-chip-open').addEventListener('click', () => displaySavedDictionaryWord(item));
-    chip.querySelector('.dict-chip-delete').addEventListener('click', () => deleteDictionaryWord(item.id));
-
+    const chip = makeHistoryChip({
+      text: label,
+      icon: item.isFavorite ? 'star' : 'bookmark_border',
+      openTitle: `Ver detalles de: ${label}`,
+      deleteTitle: 'Eliminar del historial',
+      deleteLabel: `Eliminar ${label} del historial`,
+      onOpen: () => displaySavedDictionaryWord(item),
+      onDelete: () => deleteDictionaryWord(item.id)
+    });
+    if (item.isFavorite) chip.classList.add('favorite');
     chipsDiv.appendChild(chip);
   });
 
@@ -1161,16 +1206,14 @@ function renderDeckSection(container, type) {
   const chips = section.querySelector('.dict-history-chips');
   cards.forEach(card => {
     const label = type === 'word' ? card.fr : card.es;
-    const chip = document.createElement('div');
-    chip.className = 'dict-chip';
-    chip.innerHTML = `
-      <button type="button" class="dict-chip-open" title="${escapeHtml(`Ver tarjeta: ${label}`)}"><span>${escapeHtml(label.length > 40 ? `${label.slice(0, 40)}…` : label)}</span></button>
-      <button type="button" class="material-symbols-outlined dict-chip-delete" title="Quitar de mi mazo"
-        aria-label="${escapeHtml(`Quitar ${label} de mi mazo`)}">close</button>
-    `;
-    chip.querySelector('.dict-chip-open').addEventListener('click', () => reviewDeck([card], label));
-    chip.querySelector('.dict-chip-delete').addEventListener('click', () => deleteDeckCard(card.id));
-    chips.appendChild(chip);
+    chips.appendChild(makeHistoryChip({
+      text: label.length > 40 ? `${label.slice(0, 40)}…` : label,
+      openTitle: `Ver tarjeta: ${label}`,
+      deleteTitle: 'Quitar de mi mazo',
+      deleteLabel: `Quitar ${label} de mi mazo`,
+      onOpen: () => reviewDeck([card], label),
+      onDelete: () => deleteDeckCard(card.id)
+    }));
   });
 
   const reviewBtn = section.querySelector('.deck-review-btn');
