@@ -83,50 +83,90 @@ export function mergeById(primary, secondary) {
 
 // Aparta los datos de trabajo de `uid` a sus claves propias y deja vacío el espacio de trabajo,
 // para que otra cuenta que inicie sesión en este dispositivo no los vea ni los suba a su nube.
+// Cada lista se copia primero y su original solo se borra cuando la copia ya está guardada: si una
+// escritura falla (p. ej. almacenamiento lleno) todo vuelve a su estado anterior y nada se pierde.
 export function stashLocalDataFor(uid) {
-  const originals = Object.fromEntries(SYNCED_LIST_KEYS.map(key => [key, localStorage.getItem(key)]));
+  const moved = [];
   try {
-    // Se borra antes de escribir para no duplicar el uso de cuota de localStorage
-    SYNCED_LIST_KEYS.forEach(key => localStorage.removeItem(key));
-    SYNCED_LIST_KEYS.forEach(key => {
-      const stashed = mergeById(readJsonArray(stashKey(key, uid)), JSON.parse(originals[key] || '[]'));
-      localStorage.setItem(stashKey(key, uid), JSON.stringify(stashed));
-    });
+    for (const key of SYNCED_LIST_KEYS) {
+      const original = localStorage.getItem(key);
+      if (original === null) continue;
+      const sKey = stashKey(key, uid);
+      const previousStash = localStorage.getItem(sKey);
+      const merged = JSON.stringify(mergeById(readJsonArray(sKey), JSON.parse(original || '[]')));
+      localStorage.setItem(sKey, merged);
+      moved.push({ key, original, sKey, previousStash });
+      localStorage.removeItem(key);
+    }
     return true;
   } catch (e) {
     console.error('No se pudieron apartar los datos locales de la cuenta anterior:', e);
-    // Restaurar el espacio de trabajo tal como estaba (cabe, porque ya estaba guardado)
-    SYNCED_LIST_KEYS.forEach(key => {
-      if (originals[key] !== null) localStorage.setItem(key, originals[key]);
+    moved.reverse().forEach(move => {
+      try {
+        undoStashMove(move);
+      } catch (err) {
+        // Los datos de esta lista siguen completos en su copia apartada: se recuperan cuando
+        // la cuenta vuelve a entrar o se completan al apartarlos de nuevo
+        console.error(`No se pudo devolver ${move.key} al espacio de trabajo:`, err);
+      }
     });
     return false;
   }
 }
 
+// Deshace el traslado de una lista. La copia apartada solo vuelve a su estado anterior cuando
+// el original ya está restaurado: si no cabe, los datos siguen completos en la copia apartada.
+function undoStashMove({ key, original, sKey, previousStash }) {
+  if (localStorage.getItem(key) !== original) localStorage.setItem(key, original);
+  if (previousStash === null) localStorage.removeItem(sKey);
+  else localStorage.setItem(sKey, previousStash);
+}
+
+// Devuelve al espacio de trabajo los datos apartados de `uid`. Las copias apartadas solo se borran
+// cuando todo está ya escrito (y, con `setOwner`, la cuenta registrada como dueña); ante un fallo
+// se deshacen las escrituras y las copias apartadas quedan intactas.
+function restoreStashFor(uid, { setOwner = false } = {}) {
+  const written = [];
+  try {
+    for (const key of SYNCED_LIST_KEYS) {
+      const stashed = readJsonArray(stashKey(key, uid));
+      if (stashed.length === 0) continue;
+      const previous = localStorage.getItem(key);
+      localStorage.setItem(key, JSON.stringify(mergeById(stashed, readJsonArray(key))));
+      written.push({ key, previous });
+    }
+    if (setOwner) localStorage.setItem(LOCAL_OWNER_KEY, uid);
+  } catch (e) {
+    console.error('No se pudieron restaurar los datos locales de la cuenta:', e);
+    written.reverse().forEach(({ key, previous }) => {
+      try {
+        if (previous === null) localStorage.removeItem(key);
+        else localStorage.setItem(key, previous);
+      } catch (err) {
+        console.error(`No se pudo deshacer la restauración de ${key}:`, err);
+      }
+    });
+    return false;
+  }
+  SYNCED_LIST_KEYS.forEach(key => localStorage.removeItem(stashKey(key, uid)));
+  return true;
+}
+
 // Prepara el espacio de trabajo local para la cuenta `uid`. Devuelve false si no es seguro sincronizar.
 export function adoptLocalDataFor(uid) {
   const owner = localStorage.getItem(LOCAL_OWNER_KEY);
-  if (owner === uid) return true;
+  if (owner === uid) {
+    // Recupera lo que haya quedado apartado tras un traslado interrumpido
+    restoreStashFor(uid);
+    return true;
+  }
 
   // Los datos de trabajo son de otra cuenta (p. ej. la sesión caducó sin pasar por logout): apartarlos
   if (owner && !stashLocalDataFor(owner)) return false;
 
   // Lo que queda son datos de invitado (creados sin sesión): se adoptan y se suben a esta cuenta.
   // Se recuperan además los datos apartados de esta misma cuenta en un cierre de sesión anterior.
-  const stashed = Object.fromEntries(SYNCED_LIST_KEYS.map(key => [key, readJsonArray(stashKey(key, uid))]));
-  try {
-    SYNCED_LIST_KEYS.forEach(key => {
-      if (stashed[key].length > 0) {
-        localStorage.setItem(key, JSON.stringify(mergeById(stashed[key], readJsonArray(key))));
-      }
-    });
-    SYNCED_LIST_KEYS.forEach(key => localStorage.removeItem(stashKey(key, uid)));
-    localStorage.setItem(LOCAL_OWNER_KEY, uid);
-    return true;
-  } catch (e) {
-    console.error('No se pudieron restaurar los datos locales de la cuenta:', e);
-    return false;
-  }
+  return restoreStashFor(uid, { setOwner: true });
 }
 
 // Al cerrar sesión, los datos de la cuenta se apartan para que no se mezclen con los de otra cuenta

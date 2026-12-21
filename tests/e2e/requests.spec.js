@@ -53,4 +53,34 @@ test.describe('Peticiones en curso', () => {
     await expect(page.locator('.chat-bubble.ai')).toHaveCount(2);
     await expect(page.locator('.chat-bubble.user')).toHaveText('Oui');
   });
+
+  test('una respuesta pedida con una cuenta no se guarda en otra si cambia la sesión', async ({ app, gemini, page }) => {
+    await app.login('A');
+    gemini.delayMs = 800;
+    gemini.reply(DICT_JSON);
+    await app.submit('diccionario', 'input_palabra', 'maison');
+    await page.waitForTimeout(100);
+    await app.logout();
+    await app.login('B');
+
+    await expect(page.locator('#loading')).toBeHidden();
+    await page.waitForTimeout(1000); // la respuesta ya llegó
+    expect(await app.dictionary()).toEqual([]);
+    expect(await app.serverDocs('users/B/dictionary')).toEqual([]);
+    expect(await app.serverDocs('users/A/dictionary')).toEqual([]);
+    await expect(page.locator('#submit-btn')).toBeEnabled();
+  });
+
+  test('una respuesta pedida sin sesión se descarta al iniciar sesión', async ({ app, gemini, page }) => {
+    gemini.delayMs = 800;
+    gemini.reply(DICT_JSON);
+    await app.submit('diccionario', 'input_palabra', 'maison');
+    await page.waitForTimeout(100);
+    await app.login('A');
+
+    await page.waitForTimeout(1200);
+    expect(await app.dictionary()).toEqual([]);
+    expect(await app.serverDocs('users/A/dictionary')).toEqual([]);
+    await expect(page.locator('#submit-btn')).toBeEnabled();
+  });
 });

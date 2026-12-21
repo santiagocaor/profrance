@@ -125,4 +125,62 @@ test.describe('Sincronización con la nube', () => {
       id: 'chat', isFavorite: true, data: { traducciones: [{ significado: 'gato' }] }
     });
   });
+
+  test('con el almacenamiento lleno, apartar los datos al cerrar sesión no pierde nada', async ({ app, gemini, page }) => {
+    await app.login('A');
+    await saveLesson(app, gemini, 'Lección de A');
+    await expect.poll(async () => (await app.serverDocs(LESSONS_A)).length).toBe(1);
+    // Un mazo más grande que las lecciones: su copia no cabrá, después de haber apartado las lecciones
+    const cards = Array.from({ length: 20 }, (_, i) => ({ id: `c${i}`, type: 'word', fr: `mot${i}`.padEnd(60, 'x'), es: 'palabra' }));
+    await page.evaluate((cards) => localStorage.setItem('savedFlashcards', JSON.stringify(cards)), cards);
+
+    // Cuota simulada por tamaño (como la de los navegadores): solo queda sitio para una copia de las lecciones
+    await page.evaluate(() => {
+      const used = () => Object.keys(localStorage).reduce((n, k) => n + k.length + localStorage.getItem(k).length, 0);
+      const limit = used() + localStorage.getItem('savedLessons').length + 100;
+      const realSet = Storage.prototype.setItem;
+      window.__quotaOn = true;
+      Storage.prototype.setItem = function (key, value) {
+        const current = localStorage.getItem(key);
+        const delta = key.length + String(value).length - (current === null ? 0 : key.length + current.length);
+        if (window.__quotaOn && used() + delta > limit) throw new DOMException('Quota exceeded', 'QuotaExceededError');
+        return realSet.call(this, key, value);
+      };
+    });
+
+    await app.logout();
+    await page.waitForTimeout(100);
+    // Cada dato sigue en el espacio de trabajo o en la copia apartada de A, y A sigue siendo la dueña
+    const kept = await page.evaluate(() => {
+      const read = (k) => JSON.parse(localStorage.getItem(k) || '[]');
+      return {
+        lessons: [...read('savedLessons'), ...read('savedLessons__A')].map(l => l.content),
+        cards: [...new Set([...read('savedFlashcards'), ...read('savedFlashcards__A')].map(c => c.id))],
+        owner: localStorage.getItem('localDataOwner')
+      };
+    });
+    expect(kept.lessons).toContainEqual(expect.stringContaining('Lección de A'));
+    expect(kept.cards).toHaveLength(cards.length);
+    expect(kept.owner).toBe('A');
+
+    // Con espacio de nuevo, otra cuenta no ve los datos y la cuenta original los recupera todos
+    await page.evaluate(() => { window.__quotaOn = false; });
+    await app.login('B');
+    await expect.poll(async () => (await app.lessons()).length).toBe(0);
+    expect(await page.evaluate(() => JSON.parse(localStorage.getItem('savedFlashcards') || '[]'))).toEqual([]);
+    await app.logout();
+    await app.login('A');
+    await expect.poll(async () => contents(await app.lessons())).toEqual([expect.stringContaining('Lección de A')]);
+    expect(await page.evaluate(() => JSON.parse(localStorage.getItem('savedFlashcards')).length)).toBe(cards.length);
+  });
+
+  test('si se interrumpe un traslado, la cuenta recupera lo apartado al volver a entrar', async ({ app, page }) => {
+    await page.evaluate(() => {
+      localStorage.setItem('localDataOwner', 'A');
+      localStorage.setItem('savedLessons__A', JSON.stringify([{ id: '1700000000000', title: 'Apartada', content: 'lección apartada', module: 'Traductor' }]));
+    });
+    await app.login('A');
+    await expect.poll(async () => contents(await app.lessons())).toEqual(['lección apartada']);
+    expect(await page.evaluate(() => localStorage.getItem('savedLessons__A'))).toBeNull();
+  });
 });
