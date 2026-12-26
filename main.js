@@ -1,6 +1,6 @@
 import { marked } from 'marked';
 import { makeKeyboardButton } from './js/a11y.js';
-import { escapeHtml, sanitizeHtml, cleanFrenchWord, cleanAndParseJSON, preprocessMarkdown, processFrenchText, collapseAnswerSections } from './js/html.js';
+import { escapeHtml, sanitizeHtml, toPlainText, cleanFrenchWord, cleanAndParseJSON, preprocessMarkdown, processFrenchText, collapseAnswerSections } from './js/html.js';
 import { LEVELS, levelInstruction, practiceCheckPrompt } from './js/prompts.js';
 import { showButtonFeedback } from './js/ui.js';
 import { LESSONS_KEY, DICT_KEY, FLASHCARDS_KEY, getSavedFlashcards, setSavedFlashcards, uploadFlashcard, getSavedLessons, getSavedDictionaryWords, setSavedDictionaryWords, getSyncedIds, setSyncedIds, adoptLocalDataFor, releaseLocalData, reconcileWithCloud, isValidDocId, makeDictionaryId, uploadLesson, uploadDictionaryWord } from './js/storage.js';
@@ -749,7 +749,10 @@ async function executePrompt(apiKey, prompt, module, isCurrent, lessonTitle, sou
         const rawHtml = processFrenchText(renderDiccionarioHTML(data));
         dom.outputContent.innerHTML = sanitizeHtml(rawHtml);
       } catch (e) {
+        // Sin una ficha válida no hay nada que guardar, copiar ni convertir en tarjeta
+        hideResultActions();
         dom.outputContent.innerHTML = `<div class="error-message">Error parseando respuesta: ${escapeHtml(e.message)}</div>`;
+        return;
       }
     } else if (module.layout === 'lectura') {
       dom.outputContent.innerHTML = renderLecturaLayout(responseText, module.id);
@@ -772,6 +775,8 @@ async function executePrompt(apiKey, prompt, module, isCurrent, lessonTitle, sou
 
   } catch (error) {
     if (!isCurrent()) return;
+    // Los botones no deben seguir actuando sobre la respuesta anterior
+    hideResultActions();
     const errorMsg = error?.message || 'Error desconocido';
     let modelsInfoHtml = '';
 
@@ -798,6 +803,19 @@ async function executePrompt(apiKey, prompt, module, isCurrent, lessonTitle, sou
 
     dom.outputContent.innerHTML = `<div style="color: var(--error-text);"><strong>Error:</strong> ${escapeHtml(errorMsg)}${modelsInfoHtml}</div>`;
   }
+}
+
+// Oculta Guardar, Copiar, Exportar, Favorito y Añadir tarjeta cuando no hay una respuesta válida
+function hideResultActions() {
+  currentResponseText = '';
+  currentDictionaryWord = null;
+  currentSourceText = null;
+  dom.saveBtn.classList.add('hidden');
+  dom.copyBtn.classList.add('hidden');
+  if (dom.exportHtmlBtn) dom.exportHtmlBtn.classList.add('hidden');
+  updateFavoriteBtnUI();
+  updateAddCardBtn(null);
+  hidePracticeBox();
 }
 
 function setLoading(isLoading) {
@@ -1407,16 +1425,17 @@ async function copyToClipboard() {
     let textToCopy = currentResponseText;
     const isTraductor = (currentModule && currentModule.id === 'traductor') || resolveLessonModuleId(currentLoadedLesson) === 'traductor';
     
-    if (isTraductor) {
+    if (currentDictionaryWord && currentDictionaryWord.data) {
+        // El Diccionario guarda JSON: se copia la ficha tal como se ve, no el JSON
+        textToCopy = toPlainText(renderDiccionarioHTML(currentDictionaryWord.data));
+    } else if (isTraductor) {
         const parts = currentResponseText.split('###');
         const traduccionPart = parts.find(p => p.toLowerCase().includes('traducción') || p.toLowerCase().includes('traduccion'));
-        if (traduccionPart) {
-            let cleanText = traduccionPart.replace(/<span[^>]*>.*?<\/span> Traducción/i, '').trim();
-            cleanText = cleanText.replace(/<span class="fr-click">/gi, '').replace(/<\/span>/gi, '').trim();
-            textToCopy = cleanText;
-        }
+        textToCopy = toPlainText(traduccionPart
+            ? traduccionPart.replace(/<span[^>]*>.*?<\/span> Traducción/i, '')
+            : currentResponseText);
     } else {
-        textToCopy = textToCopy.replace(/<span class="fr-click">/gi, '').replace(/<\/span>/gi, '');
+        textToCopy = toPlainText(textToCopy);
     }
 
     try {

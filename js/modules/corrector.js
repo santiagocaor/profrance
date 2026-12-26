@@ -1,3 +1,5 @@
+import { userText } from '../prompts.js';
+
 export const correctorModule = {
   id: 'corrector',
   title: 'Corrector de Textos',
@@ -9,9 +11,7 @@ export const correctorModule = {
   ],
   generatePrompt: (data) => `Revisa exhaustivamente y corrige el siguiente texto escrito en francés por un alumno hispanohablante. Conserva su mensaje y su estilo: corrige los errores y cambia solo lo que suene poco natural, sin reescribirlo entero.
 
-<texto_usuario>
-${data.input_texto}
-</texto_usuario>
+${userText('texto_usuario', data.input_texto)}
 
 Estructura estrictamente la salida en las siguientes secciones:
 

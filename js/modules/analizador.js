@@ -1,3 +1,5 @@
+import { userText } from '../prompts.js';
+
 export const analizadorModule = {
   id: 'analizador',
   layout: 'lectura',
@@ -10,9 +12,7 @@ export const analizadorModule = {
   ],
   generatePrompt: (data) => `Analiza exhaustivamente el siguiente texto en francés que ha proporcionado el usuario:
 
-<texto_usuario>
-${data.input_texto}
-</texto_usuario>
+${userText('texto_usuario', data.input_texto)}
 
 Debes procesar el texto y estructurar tu respuesta estrictamente de la siguiente forma:
 

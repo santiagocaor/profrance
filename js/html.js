@@ -25,6 +25,19 @@ export function sanitizeHtml(html, extraAttrs = []) {
   return DOMPurify.sanitize(html, { ADD_ATTR: ['class', 'style', 'title', ...extraAttrs] });
 }
 
+// Texto legible para copiar: quita los iconos (cuyo nombre, p. ej. "menu_book", se leería como texto)
+// y las etiquetas HTML, conserva el Markdown y deja como mucho una línea en blanco seguida.
+export function toPlainText(html) {
+  const container = parseInertHtml(String(html ?? '').replace(/<br\s*\/?>/gi, '\n'));
+  container.querySelectorAll('.material-symbols-outlined').forEach(icon => icon.remove());
+  return container.textContent
+    .split('\n')
+    .map(line => line.replace(/[ \t]+/g, ' ').trim())
+    .join('\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
 // Limpia puntuación al inicio y al final de una palabra francesa sin destruir apóstrofes ni guiones internos
 export function cleanFrenchWord(rawWord) {
   return String(rawWord || '')
