@@ -1,4 +1,17 @@
 import { userText } from '../prompts.js';
+import { DEFAULT_PHRASE_TAGS } from '../flashcards.js';
+
+// Si el usuario no eligió etiqueta, la IA sugiere una (de las que ya usa, o una nueva)
+function tagInstruction(data) {
+  if (data.input_etiqueta && data.input_etiqueta.trim()) return '';
+  const known = [...new Set([...(data.etiquetas_usadas || []), ...DEFAULT_PHRASE_TAGS])].join(', ');
+  return `
+
+Etiqueta del mazo: elige UNA etiqueta corta en español (una o dos palabras) que describa el tema de todas las frases.
+Si encaja, usa una de estas: ${known}. Si ninguna encaja, crea una nueva.
+Escríbela en la PRIMERA línea, antes de las tarjetas, exactamente así:
+<div class="phrase-tag-suggestion">[Etiqueta]</div>`;
+}
 
 export const flashcardsFrasesModule = {
   id: 'flashcards_frases',
@@ -13,6 +26,15 @@ export const flashcardsFrasesModule = {
       label: 'Lista de frases, expresiones o situaciones (hasta 15)', 
       type: 'textarea', 
       placeholder: 'Escribe las frases en español o francés, o situaciones cotidianas. Ej:\n- ¿Me puedes traer la cuenta, por favor?\n- No entiendo lo que estás diciendo\n- Tengo mucha prisa hoy\n- ¿A qué hora abre la tienda?' 
+    },
+    {
+      id: 'input_etiqueta',
+      label: 'Etiqueta (opcional)',
+      type: 'text',
+      optional: true,
+      tagSuggestions: true,
+      placeholder: 'Elige una o escribe una nueva. Si la dejas vacía, la IA sugiere una',
+      datalist: DEFAULT_PHRASE_TAGS
     }
   ],
   generatePrompt: (data) => `Convierte esta lista de frases o situaciones en un mazo de tarjetas de memoria 3D (una tarjeta por elemento, máximo 15):
@@ -38,5 +60,5 @@ Por cada frase, devuelve EXACTAMENTE la siguiente estructura HTML:
       <div class="flashcard-phrase"><span class="fr-click">[Frase en Francés]</span></div>
     </div>
   </div>
-</div>`
+</div>${tagInstruction(data)}`
 };

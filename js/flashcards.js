@@ -156,3 +156,48 @@ export function renderDeckHTML(cards) {
 </div>`;
   }).join('\n');
 }
+
+// ==========================================
+// ETIQUETAS DE LOS MAZOS DE FRASES
+// ==========================================
+// La etiqueta (Trabajo, Restaurante...) va dentro del contenido de la lección, en cada tarjeta,
+// así se guarda, se sincroniza y se exporta sin campos nuevos en la base de datos.
+
+export const TAG_MAX = 40;
+export const DEFAULT_PHRASE_TAGS = ['Saludos', 'Trabajo', 'Restaurante', 'Banco', 'Compras', 'Transporte', 'Salud', 'Viajes', 'Vivienda'];
+
+/** Etiqueta limpia: una línea, sin espacios de más, con mayúscula inicial y como mucho TAG_MAX caracteres */
+export function normalizeTag(text) {
+  const tag = normalize(String(text ?? '').replace(/[<>]/g, '')).slice(0, TAG_MAX).trim();
+  return tag ? tag.charAt(0).toLocaleUpperCase('es') + tag.slice(1) : '';
+}
+
+const decodeEntities = (text) => String(text)
+  .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&');
+
+/**
+ * Etiqueta que sugirió la IA: el prompt le pide una primera línea <div class="phrase-tag-suggestion">X</div>.
+ * Devuelve la etiqueta y el texto sin esa línea.
+ */
+export function takeSuggestedTag(responseText) {
+  const text = String(responseText ?? '');
+  const re = /<div class="phrase-tag-suggestion"[^>]*>([\s\S]*?)<\/div>\s*/i;
+  const match = text.match(re);
+  if (!match) return { tag: '', text };
+  return { tag: normalizeTag(decodeEntities(match[1].replace(/<[^>]*>/g, ''))), text: text.replace(re, '') };
+}
+
+/** Añade la etiqueta a cada cara de las tarjetas (y quita una etiqueta anterior, si la había) */
+export function applyPhraseTag(html, tag) {
+  const clean = String(html ?? '').replace(/<div class="flashcard-tag"[^>]*>[\s\S]*?<\/div>\s*/gi, '');
+  tag = normalizeTag(tag);
+  if (!tag) return clean;
+  const badge = `<div class="flashcard-tag">${escapeHtml(tag)}</div>`;
+  return clean.replace(/<div class="flashcard-(front|back)"[^>]*>/gi, (open) => `${open}\n      ${badge}`);
+}
+
+/** Etiqueta de un mazo de frases guardado ('' si no tiene) */
+export function getPhraseTag(html) {
+  const match = String(html ?? '').match(/<div class="flashcard-tag"[^>]*>([\s\S]*?)<\/div>/i);
+  return match ? normalizeTag(decodeEntities(match[1])) : '';
+}

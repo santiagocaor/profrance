@@ -9,7 +9,7 @@ import { setAudioRate, speakText } from './js/audio.js';
 import { cleanDictText, renderDiccionarioHTML } from './js/render/diccionario.js';
 import { renderLecturaLayout } from './js/render/lectura.js';
 import { exportDirectHTML } from './js/export-html.js';
-import { makeWordCard, makePhraseCard, extractTranslationPair, renderDeckHTML, sanitizeImportedCard, CARD_TEXT_MAX } from './js/flashcards.js';
+import { makeWordCard, makePhraseCard, extractTranslationPair, renderDeckHTML, sanitizeImportedCard, CARD_TEXT_MAX, normalizeTag, takeSuggestedTag, applyPhraseTag, getPhraseTag, TAG_MAX } from './js/flashcards.js';
 import { modules, findModule } from './js/modules.js';
 import { generateContent, geminiFetch } from './js/api.js';
 import { 
@@ -475,7 +475,9 @@ function renderInputs(inputs) {
           el.setAttribute('list', dlId);
           const dl = document.createElement('datalist');
           dl.id = dlId;
-          input.datalist.forEach(item => {
+          // Las etiquetas que ya usa el usuario se sugieren primero
+          const items = input.tagSuggestions ? [...new Set([...getUsedPhraseTags(), ...input.datalist])] : input.datalist;
+          items.forEach(item => {
             const opt = document.createElement('option');
             opt.value = item;
             dl.appendChild(opt);
@@ -486,7 +488,8 @@ function renderInputs(inputs) {
       
       el.id = input.id;
       el.name = input.id;
-      el.required = true;
+      el.required = !input.optional;
+      if (input.tagSuggestions) el.maxLength = TAG_MAX;
       
       // Crear botón "x" de limpieza
       clearBtn = document.createElement('button');
@@ -630,6 +633,7 @@ function setupEvents() {
           return;
       }
       
+      if (module.id === 'flashcards_frases') data.etiquetas_usadas = getUsedPhraseTags();
       let prompt = module.generatePrompt(data);
       if (module.adaptsToLevel) prompt += levelInstruction(getUserLevel());
       
@@ -642,7 +646,7 @@ function setupEvents() {
         ? rawTitle.substring(0, 35) + '...'
         : rawTitle;
       
-      await executePrompt(apiKey, prompt, module, isCurrent, lessonTitle, data.input_texto ?? null);
+      await executePrompt(apiKey, prompt, module, isCurrent, lessonTitle, data.input_texto ?? null, data.input_etiqueta);
     } finally {
       if (isCurrent()) {
         requestInFlight = false;
@@ -726,12 +730,17 @@ function setupEvents() {
 
 // `module` e `isCurrent` vienen del envío del formulario: el estado global (módulo actual,
 // texto de respuesta, título) solo se modifica si la petición sigue vigente al llegar la respuesta.
-async function executePrompt(apiKey, prompt, module, isCurrent, lessonTitle, sourceText = null) {
+async function executePrompt(apiKey, prompt, module, isCurrent, lessonTitle, sourceText = null, phraseTag = '') {
   try {
     const responseText = await generateContent(apiKey, prompt, { responseMimeType: module.responseMimeType });
     if (!isCurrent()) return;
 
     currentResponseText = responseText;
+    if (module.id === 'flashcards_frases') {
+      // Etiqueta escrita por el usuario o, si la dejó vacía, la que sugirió la IA
+      const suggestion = takeSuggestedTag(responseText);
+      currentResponseText = applyPhraseTag(suggestion.text, normalizeTag(phraseTag) || suggestion.tag);
+    }
     currentLessonTitle = lessonTitle;
     currentLoadedLesson = null;
     currentSourceText = sourceText;
@@ -755,11 +764,12 @@ async function executePrompt(apiKey, prompt, module, isCurrent, lessonTitle, sou
         return;
       }
     } else if (module.layout === 'lectura') {
-      dom.outputContent.innerHTML = renderLecturaLayout(responseText, module.id);
+      dom.outputContent.innerHTML = renderLecturaLayout(currentResponseText, module.id);
     } else {
-      const html = processFrenchText(marked.parse(preprocessMarkdown(responseText)));
+      const html = processFrenchText(marked.parse(preprocessMarkdown(currentResponseText)));
       dom.outputContent.innerHTML = sanitizeHtml(collapseAnswerSections(html));
     }
+    if (module.id === 'flashcards_frases') showPhraseTagBar();
     if (module.practice) showPracticeBox();
 
     // Activar botones
@@ -1241,6 +1251,89 @@ function renderDeckSection(container, type) {
 }
 
 // ==========================================
+// ETIQUETAS DE TARJETAS DE FRASES
+// ==========================================
+
+function isPhraseLesson(lesson) {
+  return resolveLessonModuleId(lesson) === 'flashcards_frases';
+}
+
+// Etiquetas de los mazos de frases guardados, sin repetir (sin distinguir mayúsculas)
+function getUsedPhraseTags() {
+  const tags = new Map();
+  getSavedLessons().filter(isPhraseLesson).forEach(lesson => {
+    const tag = getPhraseTag(lesson.content);
+    if (tag && !tags.has(tag.toLowerCase())) tags.set(tag.toLowerCase(), tag);
+  });
+  return [...tags.values()].sort((a, b) => a.localeCompare(b, 'es'));
+}
+
+function renderPhraseDeckOutput() {
+  const html = marked.parse(preprocessMarkdown(currentResponseText));
+  dom.outputContent.innerHTML = sanitizeHtml(processFrenchText(html));
+  showPhraseTagBar();
+}
+
+// Cambia la etiqueta del mazo que se muestra; si ya estaba guardado, también la lección guardada
+function changePhraseTag(newTag) {
+  const previousContent = currentResponseText;
+  const updatedContent = applyPhraseTag(previousContent, newTag);
+  if (updatedContent === previousContent) return;
+  currentResponseText = updatedContent;
+
+  const lessons = getSavedLessons();
+  const saved = lessons.find(l => (currentLoadedLesson && l.id === currentLoadedLesson.id) || l.content === previousContent);
+  if (saved) {
+    saved.content = updatedContent;
+    saved.updatedAt = new Date().toISOString();
+    localStorage.setItem(LESSONS_KEY, JSON.stringify(lessons));
+    if (currentLoadedLesson) currentLoadedLesson = saved;
+    if (currentUser) uploadLesson(currentUser.uid, saved);
+  }
+  renderPhraseDeckOutput();
+  if (saved && currentModule && currentModule.id === 'saved_lessons') renderSavedLessonsView(savedFolderShown);
+  // La lista de etiquetas del formulario incluye la nueva
+  if (currentModule && currentModule.id === 'flashcards_frases') refreshTagDatalist('input_etiqueta-datalist');
+}
+
+function refreshTagDatalist(listId) {
+  const dl = document.getElementById(listId);
+  if (!dl) return;
+  const module = findModule('flashcards_frases');
+  const defaults = module.inputs.find(i => i.tagSuggestions)?.datalist || [];
+  dl.innerHTML = '';
+  [...new Set([...getUsedPhraseTags(), ...defaults])].forEach(tag => {
+    const opt = document.createElement('option');
+    opt.value = tag;
+    dl.appendChild(opt);
+  });
+}
+
+// Barra sobre las tarjetas para ver y cambiar la etiqueta del mazo
+function showPhraseTagBar() {
+  const existing = dom.outputContent.querySelector('.phrase-tag-bar');
+  if (existing) existing.remove();
+  if (!currentResponseText) return;
+
+  const bar = document.createElement('div');
+  bar.className = 'phrase-tag-bar';
+  bar.innerHTML = `
+    <span class="material-symbols-outlined" aria-hidden="true">sell</span>
+    <label for="phrase-tag-edit">Etiqueta</label>
+    <input type="text" id="phrase-tag-edit" list="phrase-tag-edit-list" maxlength="${TAG_MAX}" placeholder="Sin etiqueta: elige o escribe una">
+    <datalist id="phrase-tag-edit-list"></datalist>
+  `;
+  const input = bar.querySelector('input');
+  input.value = getPhraseTag(currentResponseText);
+  input.addEventListener('change', () => changePhraseTag(input.value));
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); input.blur(); }
+  });
+  dom.outputContent.prepend(bar);
+  refreshTagDatalist('phrase-tag-edit-list');
+}
+
+// ==========================================
 // GESTIÓN DE LECCIONES GENERALES
 // ==========================================
 
@@ -1276,7 +1369,13 @@ function saveCurrentLesson() {
     showButtonFeedback(dom.saveBtn);
 }
 
+// Etiqueta elegida dentro de la carpeta de Tarjetas de Frases (null = todas)
+let savedTagFilter = null;
+let savedFolderShown = null;
+
 function renderSavedLessonsView(selectedModuleFilter = null) {
+    if (selectedModuleFilter !== savedFolderShown) savedTagFilter = null;
+    savedFolderShown = selectedModuleFilter;
     const lessons = getSavedLessons();
     dom.dynamicInputs.innerHTML = '';
     
@@ -1315,7 +1414,36 @@ function renderSavedLessonsView(selectedModuleFilter = null) {
         backBtn.addEventListener('click', () => renderSavedLessonsView(null));
         dom.dynamicInputs.appendChild(backBtn);
         
-        const filtered = lessons.filter(l => lessonFolderName(l) === selectedModuleFilter);
+        let filtered = lessons.filter(l => lessonFolderName(l) === selectedModuleFilter);
+
+        // Mazos de frases: filtro por etiqueta
+        const tagOf = (lesson) => isPhraseLesson(lesson) ? getPhraseTag(lesson.content) : '';
+        const tags = [...new Map(filtered.map(tagOf).filter(Boolean).map(t => [t.toLowerCase(), t])).values()]
+          .sort((a, b) => a.localeCompare(b, 'es'));
+        if (tags.length) {
+            if (savedTagFilter && !tags.some(t => t.toLowerCase() === savedTagFilter.toLowerCase())) savedTagFilter = null;
+            const bar = document.createElement('div');
+            bar.className = 'saved-tag-filter';
+            bar.setAttribute('role', 'group');
+            bar.setAttribute('aria-label', 'Filtrar por etiqueta');
+            [null, ...tags].forEach(tag => {
+                const btn = document.createElement('button');
+                btn.type = 'button';
+                btn.className = 'saved-tag-chip';
+                const active = (tag || null) === savedTagFilter || (tag && savedTagFilter && tag.toLowerCase() === savedTagFilter.toLowerCase());
+                btn.classList.toggle('active', Boolean(active));
+                btn.setAttribute('aria-pressed', String(Boolean(active)));
+                const count = tag ? filtered.filter(l => tagOf(l).toLowerCase() === tag.toLowerCase()).length : filtered.length;
+                btn.textContent = `${tag || 'Todas'} (${count})`;
+                btn.addEventListener('click', () => {
+                    savedTagFilter = tag;
+                    renderSavedLessonsView(selectedModuleFilter);
+                });
+                bar.appendChild(btn);
+            });
+            dom.dynamicInputs.appendChild(bar);
+            if (savedTagFilter) filtered = filtered.filter(l => tagOf(l).toLowerCase() === savedTagFilter.toLowerCase());
+        }
         
         filtered.forEach(lesson => {
             const card = document.createElement('div');
@@ -1325,7 +1453,8 @@ function renderSavedLessonsView(selectedModuleFilter = null) {
             const info = document.createElement('div');
             const parsedDate = parseInt(lesson.id, 10);
             const dateLabel = Number.isFinite(parsedDate) ? new Date(parsedDate).toLocaleDateString() : '';
-            info.innerHTML = `<strong>${escapeHtml(lesson.title)}</strong><br><small style="color: var(--text-secondary)">${escapeHtml(dateLabel)}</small>`;
+            const lessonTag = tagOf(lesson);
+            info.innerHTML = `<strong>${escapeHtml(lesson.title)}</strong>${lessonTag ? ` <span class="saved-lesson-tag">${escapeHtml(lessonTag)}</span>` : ''}<br><small style="color: var(--text-secondary)">${escapeHtml(dateLabel)}</small>`;
             
             const delBtn = document.createElement('button');
             delBtn.className = 'saved-delete-btn';
@@ -1389,6 +1518,7 @@ function loadLesson(lesson) {
     } else {
       const html = marked.parse(preprocessMarkdown(lesson.content));
       dom.outputContent.innerHTML = sanitizeHtml(collapseAnswerSections(processFrenchText(html)));
+      if (moduleId === 'flashcards_frases') showPhraseTagBar();
     }
     if (findModule(moduleId)?.practice) showPracticeBox(); else hidePracticeBox();
     
@@ -1466,7 +1596,10 @@ function exportToInteractiveHTML() {
             alert("No hay contenido disponible para exportar.");
             return;
         }
-        contentHtml = dom.outputContent.innerHTML;
+        // El editor de etiqueta es parte de la app, no de la lección
+        const clone = dom.outputContent.cloneNode(true);
+        clone.querySelectorAll('.phrase-tag-bar').forEach(el => el.remove());
+        contentHtml = clone.innerHTML;
     }
 
     exportDirectHTML(lessonTitle, moduleTitle, contentHtml, dom.exportHtmlBtn);

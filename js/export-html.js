@@ -255,6 +255,8 @@ export function exportDirectHTML(lessonTitle, moduleTitle, contentHtml, triggerB
     .flashcard-notes { font-size: 0.95rem; color: var(--text-secondary); line-height: 1.35; }
     .flashcard-example { font-size: 0.98rem; color: var(--text-secondary); line-height: 1.5; width: 100%; word-break: break-word; }
     .flashcard-hint { margin-top: 0.85rem; font-size: 0.85rem; color: var(--text-secondary); opacity: 0.6; }
+    .flashcard-tag { position: absolute; top: 0.75rem; left: 0.75rem; max-width: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; background: var(--md-sys-color-primary-container); color: var(--md-sys-color-on-primary-container); border-radius: 999px; padding: 0.15rem 0.65rem; font-size: 0.75rem; font-weight: 600; }
+    .flashcard-back .flashcard-tag { background: var(--md-sys-color-primary); color: #fff; }
     /* Chat bubbles */
     .chat-container { display: flex; flex-direction: column; gap: 1rem; margin-top: 0.5rem; }
     .chat-messages { display: flex; flex-direction: column; gap: 1rem; }
