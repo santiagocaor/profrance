@@ -1282,9 +1282,12 @@ async function checkPracticeAnswers() {
 // ==========================================
 // Desde el Traductor (frases) y el Diccionario (palabras) se añaden tarjetas a un mazo personal,
 // creadas con la respuesta ya recibida (sin otra consulta a la IA). Se repasan en
-// Tarjetas de Frases y Tarjetas de Memoria, y se sincronizan como las lecciones.
+// Tarjetas de Memoria (Palabras / Frases) y se sincronizan como las lecciones.
 
 const DECK_MODULE_BY_TYPE = { word: 'flashcards', phrase: 'flashcards_frases' };
+// Nombre visible de cada mazo personal (las tarjetas sueltas que se añaden una a una).
+// Los mazos completos que genera la IA y se guardan como lección están en "Mazos de palabras/frases".
+const DECK_NAMES = { word: 'Mis palabras sueltas', phrase: 'Mis frases sueltas' };
 // Carpeta de Mis Lecciones Guardadas que muestra un mazo personal
 const DECK_FOLDER_PREFIX = '__mazo__';
 
@@ -1314,10 +1317,10 @@ function updateAddCardBtn(type) {
   }
   const card = buildCurrentCard();
   const inDeck = Boolean(card) && getSavedFlashcards().some(c => c.id === card.id);
-  const deckName = getModuleTitle(DECK_MODULE_BY_TYPE[currentCardType]);
+  const deckName = DECK_NAMES[currentCardType];
   btn.classList.remove('hidden');
   btn.classList.toggle('active', inDeck);
-  btn.title = inDeck ? `Ya está en tu mazo de ${deckName}` : `Añadir a mis ${deckName}`;
+  btn.title = inDeck ? `Ya está en ${deckName}` : `Añadir a ${deckName}`;
   btn.innerHTML = `<span class="material-symbols-outlined">${inDeck ? 'library_add_check' : 'library_add'}</span>`;
 }
 
@@ -1375,7 +1378,7 @@ function renderDeckSection(container, type) {
   if (existing) existing.remove();
 
   const cards = getSavedFlashcards().filter(c => c.type === type);
-  const deckTitle = `Mi mazo de ${getModuleTitle(DECK_MODULE_BY_TYPE[type])}`;
+  const deckTitle = DECK_NAMES[type];
   const source = type === 'word' ? 'el Diccionario' : 'el Traductor';
 
   const section = document.createElement('div');
@@ -1383,9 +1386,9 @@ function renderDeckSection(container, type) {
   section.innerHTML = `
     <div class="dict-history-header">
       <span class="dict-history-title">
-        <span class="material-symbols-outlined">style</span> Mi mazo (${cards.length})
+        <span class="material-symbols-outlined">style</span> ${deckTitle} (${cards.length})
       </span>
-      ${cards.length ? '<button type="button" class="deck-review-btn"><span class="material-symbols-outlined">play_arrow</span> Repasar mi mazo</button>' : ''}
+      ${cards.length ? '<button type="button" class="deck-review-btn"><span class="material-symbols-outlined">play_arrow</span> Repasar</button>' : ''}
     </div>
     ${cards.length ? '<div class="dict-history-chips"></div>' : `<p class="dict-empty-history">Aún no tienes tarjetas. Añádelas desde ${source} con el botón <span class="material-symbols-outlined deck-hint-icon">library_add</span>.</p>`}
   `;
@@ -1585,7 +1588,7 @@ function renderSavedLessonsView(selectedModuleFilter = null) {
             folder.innerHTML = `
                 <div class="saved-folder-info">
                     <span class="material-symbols-outlined saved-folder-icon">style</span>
-                    <strong>${escapeHtml(`Mi mazo de ${getModuleTitle(DECK_MODULE_BY_TYPE[d.type])}`)}</strong>
+                    <strong>${escapeHtml(DECK_NAMES[d.type])}</strong>
                 </div>
                 <span class="saved-folder-count">${d.count} ${d.count === 1 ? 'tarjeta' : 'tarjetas'}</span>
             `;

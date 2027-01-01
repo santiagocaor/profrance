@@ -73,7 +73,7 @@ test.describe('Etiquetas de Tarjetas de Frases', () => {
 
     // Filtro por etiqueta en Mis Lecciones Guardadas
     await app.openModule('saved_lessons');
-    await page.locator('.saved-folder', { hasText: 'Tarjetas de Frases' }).click();
+    await page.locator('.saved-folder', { hasText: 'Mazos de frases' }).click();
     await expect(page.locator('.saved-tag-chip')).toHaveText(['Todas (2)', 'Banco (1)', 'Cena con amigos (1)']);
     await expect(page.locator('.saved-card')).toHaveCount(2);
     await page.locator('.saved-tag-chip', { hasText: 'Banco' }).click();

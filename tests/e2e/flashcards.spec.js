@@ -26,7 +26,7 @@ test.describe('Mazo personal de tarjetas', () => {
     await expect(addCardBtn(page)).toBeVisible();
     await app.clickButton('add-card-btn');
     await expect(addCardBtn(page)).toHaveClass(/active/);
-    await expect(addCardBtn(page)).toHaveAttribute('title', 'Ya está en tu mazo de Tarjetas de Memoria');
+    await expect(addCardBtn(page)).toHaveAttribute('title', 'Ya está en Mis palabras sueltas');
 
     const [card] = await cards(page);
     expect(card).toMatchObject({
@@ -42,8 +42,8 @@ test.describe('Mazo personal de tarjetas', () => {
     // Repaso en Tarjetas de Memoria, sin consultar a la IA
     const callsBefore = gemini.calls.length;
     await app.openModule('flashcards');
-    await expect(page.locator('.deck-section')).toContainText('Mi mazo (1)');
-    await page.getByRole('button', { name: 'Repasar mi mazo' }).click();
+    await expect(page.locator('.deck-section')).toContainText('Mis palabras sueltas (1)');
+    await page.getByRole('button', { name: 'Repasar' }).click();
     const flashcard = app.output().locator('.flashcard-container');
     await expect(flashcard).toHaveCount(1);
     await expect(flashcard.locator('.flashcard-word')).toContainText('inattendu');
@@ -54,7 +54,7 @@ test.describe('Mazo personal de tarjetas', () => {
 
     // Las palabras no aparecen en el mazo de frases
     await app.openModule('flashcards_frases');
-    await expect(page.locator('.deck-section')).toContainText('Mi mazo (0)');
+    await expect(page.locator('.deck-section')).toContainText('Mis frases sueltas (0)');
   });
 
   test('una traducción del español se añade a Tarjetas de Frases con el texto escrito', async ({ app, gemini, page }) => {
@@ -65,7 +65,7 @@ test.describe('Mazo personal de tarjetas', () => {
     expect(await cards(page)).toMatchObject([{ type: 'phrase', fr: "Je voudrais un café, s'il vous plaît.", es: 'Quisiera un café, por favor.' }]);
 
     await app.openModule('flashcards_frases');
-    await page.getByRole('button', { name: 'Repasar mi mazo' }).click();
+    await page.getByRole('button', { name: 'Repasar' }).click();
     const flashcard = app.output().locator('.flashcard-phrase-container');
     await expect(flashcard.locator('.flashcard-phrase-es')).toHaveText('Quisiera un café, por favor.');
     await expect(flashcard.locator('.flashcard-phrase')).toContainText("Je voudrais un café, s'il vous plaît.");
@@ -77,10 +77,10 @@ test.describe('Mazo personal de tarjetas', () => {
     await app.clickButton('add-card-btn');
 
     await app.openModule('saved_lessons');
-    const folder = page.locator('.saved-folder', { hasText: 'Mi mazo de Tarjetas de Frases' });
+    const folder = page.locator('.saved-folder', { hasText: 'Mis frases sueltas' });
     await expect(folder).toContainText('1 tarjeta');
     await folder.click();
-    await page.getByRole('button', { name: 'Repasar mi mazo' }).click();
+    await page.getByRole('button', { name: 'Repasar' }).click();
     await expect(app.output().locator('.flashcard-phrase-es')).toHaveText('Quisiera un café, por favor.');
 
     // Al repasar, la lista se pliega como con una lección; se vuelve a ella para quitar la tarjeta
@@ -106,7 +106,7 @@ test.describe('Mazo personal de tarjetas', () => {
 
     await app.openModule('flashcards_frases');
     await page.getByRole('button', { name: 'Quitar Quisiera un café, por favor. de mi mazo' }).click();
-    await expect(page.locator('.deck-section')).toContainText('Mi mazo (0)');
+    await expect(page.locator('.deck-section')).toContainText('Mis frases sueltas (0)');
     expect(await cards(page)).toEqual([]);
     await expect.poll(async () => (await app.serverDocs('users/A/flashcards')).length).toBe(0);
   });
@@ -122,12 +122,12 @@ test.describe('Mazo personal de tarjetas', () => {
     expect(await cards(page)).toEqual([]);
     await app.login('B');
     await app.openModule('flashcards');
-    await expect(page.locator('.deck-section')).toContainText('Mi mazo (0)');
+    await expect(page.locator('.deck-section')).toContainText('Mis palabras sueltas (0)');
     expect(await app.serverDocs('users/B/flashcards')).toEqual([]);
 
     await app.logout();
     await app.login('A');
-    await expect(page.locator('.deck-section')).toContainText('Mi mazo (1)');
+    await expect(page.locator('.deck-section')).toContainText('Mis palabras sueltas (1)');
   });
 
   test('el botón no aparece en módulos que no crean tarjetas', async ({ app, gemini, page }) => {

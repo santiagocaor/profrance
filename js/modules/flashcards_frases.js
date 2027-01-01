@@ -18,7 +18,7 @@ export const flashcardsFrasesModule = {
   group: 'tarjetas',
   variantLabel: 'Frases',
   deckType: 'phrase',
-  title: 'Tarjetas de Frases',
+  title: 'Mazos de frases',
   icon: 'auto_awesome_motion',
   adaptsToLevel: true,
   description: 'Genera tarjetas de memoria 3D con la frase en español al frente y en francés al reverso.',

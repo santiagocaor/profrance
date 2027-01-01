@@ -49,6 +49,17 @@ test.describe('Menú de secciones', () => {
     expect(titles.filter(t => t.includes('Tarjetas de Memoria'))).toHaveLength(1);
   });
 
+  test('las carpetas de mazos usan los nombres nuevos y las lecciones antiguas siguen en su sitio', async ({ app, page }) => {
+    await seedLessons(page, [
+      { id: '1700000004000', title: 'Mazo viejo', module: 'Tarjetas de Frases', content: '<div class="flashcard-container flashcard-phrase-container"><div class="flashcard-inner"><div class="flashcard-front"><div class="flashcard-phrase-es">Hola</div></div><div class="flashcard-back"><div class="flashcard-phrase"><span class="fr-click">Salut</span></div></div></div></div>' },
+      { id: '1700000005000', title: 'Palabras viejas', module: 'Tarjetas de Memoria', moduleId: 'flashcards', content: 'x' }
+    ]);
+    await app.openModule('saved_lessons');
+    const folders = await page.locator('.saved-folder strong').allTextContents();
+    expect(folders).toEqual(expect.arrayContaining(['Mazos de frases', 'Mazos de palabras']));
+    expect(folders.join('|')).not.toMatch(/Tarjetas de/);
+  });
+
   test('en Práctica de Lectura se elige Texto o Diálogo y se conserva el tema', async ({ app, gemini, page }) => {
     await app.openModule('lectura');
     await expect(page.locator('.variant-btn.active')).toHaveText('Texto');
@@ -74,7 +85,7 @@ test.describe('Menú de secciones', () => {
     await page.locator('.variant-btn', { hasText: 'Frases' }).click();
     await expect(page.locator('#input_frases')).toBeVisible();
     await expect(page.locator('#input_etiqueta')).toBeVisible();
-    await expect(page.locator('.deck-section')).toContainText('Mi mazo (0)');
+    await expect(page.locator('.deck-section')).toContainText('Mis frases sueltas (0)');
   });
 });
 
