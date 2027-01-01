@@ -1,13 +1,14 @@
 import { marked } from 'marked';
 import { makeKeyboardButton } from './js/a11y.js';
 import { escapeHtml, sanitizeHtml, toPlainText, cleanFrenchWord, cleanAndParseJSON, preprocessMarkdown, processFrenchText, collapseAnswerSections } from './js/html.js';
-import { LEVELS, levelInstruction, practiceCheckPrompt } from './js/prompts.js';
+import { LEVELS, levelInstruction, practiceCheckPrompt, chatSummaryPrompt } from './js/prompts.js';
 import { showButtonFeedback } from './js/ui.js';
 import { LESSONS_KEY, DICT_KEY, FLASHCARDS_KEY, getSavedFlashcards, setSavedFlashcards, uploadFlashcard, getSavedLessons, getSavedDictionaryWords, setSavedDictionaryWords, getSyncedIds, setSyncedIds, adoptLocalDataFor, releaseLocalData, reconcileWithCloud, isValidDocId, makeDictionaryId, uploadLesson, uploadDictionaryWord } from './js/storage.js';
 import { getModuleTitle, resolveLessonModuleId, lessonFolderName } from './js/lesson-modules.js';
 import { setAudioRate, speakText } from './js/audio.js';
 import { cleanDictText, renderDiccionarioHTML } from './js/render/diccionario.js';
 import { renderLecturaLayout } from './js/render/lectura.js';
+import { withOriginalText, highlightCorrections } from './js/render/corrector.js';
 import { exportDirectHTML } from './js/export-html.js';
 import { makeWordCard, makePhraseCard, extractTranslationPair, renderDeckHTML, sanitizeImportedCard, CARD_TEXT_MAX, normalizeTag, takeSuggestedTag, applyPhraseTag, getPhraseTag, TAG_MAX } from './js/flashcards.js';
 import { modules, findModule, navEntries, groupVariants, MODULE_GROUPS } from './js/modules.js';
@@ -886,6 +887,8 @@ async function executePrompt(apiKey, prompt, module, isCurrent, lessonTitle, sou
       const suggestion = takeSuggestedTag(responseText);
       currentResponseText = applyPhraseTag(suggestion.text, normalizeTag(phraseTag) || suggestion.tag);
     }
+    // Corrector: el texto original va delante, para compararlo y guardarlo con la corrección
+    if (module.id === 'corrector' && sourceText) currentResponseText = withOriginalText(sourceText, responseText);
     currentLessonTitle = lessonTitle;
     currentLoadedLesson = null;
     currentSourceText = sourceText;
@@ -914,6 +917,7 @@ async function executePrompt(apiKey, prompt, module, isCurrent, lessonTitle, sou
       const html = processFrenchText(marked.parse(preprocessMarkdown(currentResponseText)));
       dom.outputContent.innerHTML = sanitizeHtml(collapseAnswerSections(html));
     }
+    if (module.id === 'corrector') highlightCorrections(dom.outputContent);
     if (module.id === 'flashcards_frases') showPhraseTagBar();
     // La caja de respuestas solo tiene sentido si hay ejercicios con soluciones (p. ej. un análisis antiguo no las tiene)
     if (module.practice && hasExercises()) showPracticeBox();
@@ -1841,6 +1845,7 @@ function loadLesson(lesson) {
       const html = marked.parse(preprocessMarkdown(lesson.content));
       dom.outputContent.innerHTML = sanitizeHtml(collapseAnswerSections(processFrenchText(html)));
       if (moduleId === 'flashcards_frases') showPhraseTagBar();
+      if (moduleId === 'corrector') highlightCorrections(dom.outputContent);
     }
     if (findModule(moduleId)?.practice && hasExercises()) showPracticeBox(); else hidePracticeBox();
     
@@ -1913,7 +1918,8 @@ function exportToInteractiveHTML() {
         : (currentModule ? currentModule.title : 'Lección de Francés');
     let lessonTitle = currentLessonTitle || moduleTitle;
 
-    if (currentModule && currentModule.id === 'chat') {
+    // Durante la charla se exporta la conversación; tras "Terminar", el resumen que se muestra
+    if (currentModule && currentModule.id === 'chat' && document.getElementById('chat-messages-box')) {
         const box = document.getElementById('chat-messages-box');
         if (!box || chatHistory.length === 0) {
             alert("Aún no hay mensajes en la conversación para exportar.");
@@ -2157,6 +2163,9 @@ function renderChatInterface(apiKey) {
     dom.outputContent.innerHTML = `
       <div class="chat-container">
         <div class="chat-messages" id="chat-messages-box"></div>
+        <div class="chat-finish-row">
+          <button type="button" id="chat-finish-btn" class="chat-finish-btn hidden"><span class="material-symbols-outlined">flag</span> Terminar y ver mis errores</button>
+        </div>
         <div class="chat-input-bar">
           <input type="text" id="chat-user-input" placeholder="Responde en francés de Quebec...">
           <button id="chat-send-btn" aria-label="Enviar"><span class="material-symbols-outlined">send</span> <span class="chat-send-label">Enviar</span></button>
@@ -2182,6 +2191,9 @@ function renderChatInterface(apiKey) {
     });
     box.scrollTop = box.scrollHeight;
     
+    updateChatFinishBtn();
+    document.getElementById('chat-finish-btn').addEventListener('click', () => finishChat(apiKey));
+
     // Eventos del input
     btn.addEventListener('click', () => sendChatMessage(apiKey));
     input.addEventListener('keydown', (e) => {
@@ -2255,6 +2267,7 @@ Por favor responde a mi último mensaje en francés de Quebec continuando el di�
         box.scrollTop = box.scrollHeight;
         
         if (dom.exportHtmlBtn) dom.exportHtmlBtn.classList.remove('hidden');
+        updateChatFinishBtn();
     } catch(error) {
         if (sessionAtSend !== chatSessionId || currentModule?.id !== 'chat') return;
         // Revertir el mensaje del usuario del historial si la petición falló
@@ -2273,6 +2286,65 @@ Por favor responde a mi último mensaje en francés de Quebec continuando el di�
             input.disabled = false;
             btn.disabled = false;
             input.focus();
+        }
+    }
+}
+
+// "Terminar" solo tiene sentido cuando el estudiante ya escribió algo
+function updateChatFinishBtn() {
+    const finishBtn = document.getElementById('chat-finish-btn');
+    if (finishBtn) finishBtn.classList.toggle('hidden', !chatHistory.some(m => m.role === 'User'));
+}
+
+// Cierra la charla y muestra un resumen de los errores, qué repasar y el vocabulario.
+// El resumen (con la conversación al final) se puede guardar, copiar y exportar como cualquier lección.
+async function finishChat(apiKey) {
+    if (!chatHistory.some(m => m.role === 'User')) return;
+    const sessionAtFinish = chatSessionId;
+    const input = document.getElementById('chat-user-input');
+    const sendBtn = document.getElementById('chat-send-btn');
+    const finishBtn = document.getElementById('chat-finish-btn');
+    [input, sendBtn, finishBtn].forEach(el => { if (el) el.disabled = true; });
+    if (finishBtn) finishBtn.innerHTML = '<span class="material-symbols-outlined">hourglass_top</span> Preparando tu resumen...';
+
+    const history = chatHistory.slice();
+    const topic = currentChatTopic;
+    try {
+        const summary = await generateContent(apiKey, chatSummaryPrompt(history, currentChatLevel, topic));
+        if (sessionAtFinish !== chatSessionId || currentModule?.id !== 'chat') return;
+
+        // La charla termina: los mensajes que aún estén en curso se descartan
+        chatSessionId++;
+        const transcript = history
+            .map(m => m.role === 'AI'
+                ? `**Profesor:** ${m.text}`
+                : `**Tú:** ${escapeHtml(m.text)}`)
+            .join('\n\n');
+        currentResponseText = `${summary.trim()}\n\n### <span class="material-symbols-outlined">forum</span> La conversación\n\n${transcript}`;
+        currentLessonTitle = shortTitle(`Charla: ${topic || 'conversación'}`) || 'Charla';
+        currentLoadedLesson = null;
+        currentSourceText = null;
+
+        if (dom.outputPanel) dom.outputPanel.classList.remove('chat-mode');
+        const html = processFrenchText(marked.parse(preprocessMarkdown(currentResponseText)));
+        dom.outputContent.innerHTML = sanitizeHtml(html);
+        dom.saveBtn.classList.remove('hidden');
+        dom.copyBtn.classList.remove('hidden');
+        if (dom.exportHtmlBtn) dom.exportHtmlBtn.classList.remove('hidden');
+        dom.outputContent.scrollIntoView({ block: 'start' });
+    } catch (error) {
+        if (sessionAtFinish !== chatSessionId || currentModule?.id !== 'chat') return;
+        [input, sendBtn, finishBtn].forEach(el => { if (el) el.disabled = false; });
+        if (finishBtn) finishBtn.innerHTML = '<span class="material-symbols-outlined">flag</span> Terminar y ver mis errores';
+        const box = document.getElementById('chat-messages-box');
+        if (box) {
+            const errBubble = document.createElement('div');
+            errBubble.className = 'chat-bubble ai';
+            errBubble.style.color = 'var(--error-text)';
+            errBubble.style.backgroundColor = 'var(--error)';
+            errBubble.textContent = 'No se pudo preparar el resumen: ' + error.message;
+            box.appendChild(errBubble);
+            box.scrollTop = box.scrollHeight;
         }
     }
 }
