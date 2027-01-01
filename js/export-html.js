@@ -156,7 +156,10 @@ export function exportDirectHTML(lessonTitle, moduleTitle, contentHtml, triggerB
       transition: transform 0.15s, color 0.15s;
     }
     .fr-sentence-play:hover { color: var(--md-sys-color-primary); transform: scale(1.2); }
-    .quebec-note-title { color: #b45309; font-weight: 700; }
+    .quebec-note-title { color: #1F5FBF; font-weight: 700; }
+    .quebec-note, p:has(> .quebec-note-title), li:has(> .quebec-note-title) { background: #E6EEFB; color: #0B2F66; border-left: 4px solid #1F5FBF; border-radius: 0 16px 16px 0; padding: 0.75rem 1rem; list-style: none; }
+    .chat-correction { background: #FCE8E6; color: #5C120D; border-left: 4px solid #B3261E; border-radius: 0 12px 12px 0; padding: 0.6rem 0.8rem; margin-bottom: 0.75rem; }
+    .chat-correction-title { display: flex; align-items: center; gap: 0.3rem; color: #B3261E; font-weight: 700; font-size: 0.9rem; }
     .hidden { display: none !important; }
     .btn-toggle-trad {
       background: var(--md-sys-color-surface-container);
