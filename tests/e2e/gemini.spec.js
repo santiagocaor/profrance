@@ -25,6 +25,21 @@ test.describe('Cliente de Gemini', () => {
     await expect(app.output()).toContainText('gato');
   });
 
+  test('pide poco razonamiento para que responda rápido', async ({ app, gemini }) => {
+    gemini.reply('### Traducción\nBonjour');
+    await app.generate('traductor', 'input_texto', 'hola');
+    expect(requestBody(gemini.calls[0]).generationConfig.thinkingConfig).toEqual({ thinkingLevel: 'low' });
+  });
+
+  test('si el modelo no acepta el ajuste de razonamiento, repite sin él', async ({ app, gemini }) => {
+    gemini.reply('### Traducción\nBonjour');
+    gemini.failOnce(400, 'Thinking level is not supported for this model.');
+    await app.generate('traductor', 'input_texto', 'hola');
+    await expect(app.output()).toContainText('Bonjour');
+    expect(gemini.calls).toHaveLength(2);
+    expect(requestBody(gemini.calls[1]).generationConfig.thinkingConfig).toBeUndefined();
+  });
+
   test('una API Key no válida se explica en español', async ({ app, gemini }) => {
     gemini.fail(400, 'API key not valid. Please pass a valid API key.');
     await app.generate('traductor', 'input_texto', 'hola');
