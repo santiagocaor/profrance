@@ -100,6 +100,31 @@ function cancelActiveRequest() {
   setLoading(false);
 }
 
+// Títulos de lecciones: cortos, para que se lean enteros en la lista
+const TITLE_MAX = 32;
+const TITLE_INSTRUCTION = `
+
+Al final de tu respuesta, en una línea aparte, escribe un título de 2 a 5 palabras en español que diga de qué trata (sin comillas ni punto final), exactamente así:
+<div class="lesson-title-suggestion">[Título]</div>`;
+
+// Primera línea, cortada en una palabra entera
+function shortTitle(text) {
+  const line = String(text || '').split('\n').map(l => l.replace(/^[-*•\d.)\s]+/, '').trim()).find(Boolean) || '';
+  if (line.length <= TITLE_MAX) return line;
+  const cut = line.slice(0, TITLE_MAX + 1);
+  const space = cut.lastIndexOf(' ');
+  return (space > 12 ? cut.slice(0, space) : line.slice(0, TITLE_MAX)).replace(/[\s,;:.¿?¡!-]+$/, '') + '…';
+}
+
+function takeSuggestedTitle(responseText) {
+  const text = String(responseText ?? '');
+  const re = /\s*<div class="lesson-title-suggestion"[^>]*>([\s\S]*?)<\/div>\s*/i;
+  const match = text.match(re);
+  if (!match) return { title: '', text };
+  const title = match[1].replace(/<[^>]*>/g, '').replace(/&amp;/g, '&').replace(/[«»"“”]/g, '').trim().replace(/\.$/, '');
+  return { title: title.length <= 60 ? shortTitle(title) : '', text: text.replace(re, '\n').trim() };
+}
+
 // Los cuadros de texto empiezan con una línea y crecen con lo que se escribe
 const TEXTAREA_MAX = 260;
 function autoGrow(el) {
@@ -117,6 +142,7 @@ function setInputPanelCollapsed(collapsed, summary = '', label = 'Texto original
     return;
   }
 
+  dom.inputPanel.classList.toggle('saved-mode', currentModule?.id === 'saved_lessons');
   if (collapsed) {
     dom.inputPanel.classList.add('collapsed');
     if (dom.inputPanelToggle) {
@@ -132,6 +158,13 @@ function setInputPanelCollapsed(collapsed, summary = '', label = 'Texto original
   } else {
     dom.inputPanel.classList.remove('collapsed');
     dom.dynamicInputs.querySelectorAll('textarea').forEach(autoGrow);
+    // De vuelta a la lista de guardadas: mostrar la lección que estaba abierta
+    if (currentModule?.id === 'saved_lessons') {
+      // La lista es la vista normal: la franja solo aparece con una lección abierta
+      if (dom.inputPanelToggle) dom.inputPanelToggle.classList.add('hidden');
+      const active = dom.dynamicInputs.querySelector('.saved-card.active');
+      if (active) active.scrollIntoView({ block: 'center' });
+    }
     if (dom.inputPanelToggle) {
       const icon = dom.btnToggleInputPanel ? dom.btnToggleInputPanel.querySelector('.material-symbols-outlined') : null;
       if (icon) icon.textContent = 'expand_less';
@@ -747,10 +780,12 @@ function setupEvents() {
       const verboTitle = data.input_verbo
         ? `${data.input_verbo}${data.input_tiempo ? ` — ${data.input_tiempo}` : ''}`
         : '';
-      const rawTitle = verboTitle || data.input_palabra || data.input_tema || data.input_lista || data.input_frases || data.input_regla || data.input_estudio || data.input_texto || module.title;
-      const lessonTitle = (rawTitle.length > 35 && rawTitle !== module.title)
-        ? rawTitle.substring(0, 35) + '...'
-        : rawTitle;
+      const rawTitle = verboTitle || data.input_palabra || data.input_tema || data.input_lista || data.input_frases || data.input_regla || data.input_estudio || data.input_texto || '';
+      const lessonTitle = shortTitle(rawTitle) || module.title;
+      // Si lo escrito no sirve de título corto, se pide a la IA uno de pocas palabras
+      const wantsAiTitle = !verboTitle && !data.input_palabra && module.id !== 'chat' && !module.responseMimeType
+        && (!rawTitle.trim() || rawTitle.trim().length > TITLE_MAX || rawTitle.includes('\n'));
+      if (wantsAiTitle) prompt += TITLE_INSTRUCTION;
       
       await executePrompt(apiKey, prompt, module, isCurrent, lessonTitle, data.input_texto ?? null, data.input_etiqueta);
     } finally {
@@ -838,8 +873,12 @@ function setupEvents() {
 // texto de respuesta, título) solo se modifica si la petición sigue vigente al llegar la respuesta.
 async function executePrompt(apiKey, prompt, module, isCurrent, lessonTitle, sourceText = null, phraseTag = '') {
   try {
-    const responseText = await generateContent(apiKey, prompt, { responseMimeType: module.responseMimeType });
+    const rawResponse = await generateContent(apiKey, prompt, { responseMimeType: module.responseMimeType });
     if (!isCurrent()) return;
+    // Título corto que sugirió la IA (se quita de la respuesta siempre, por si lo añadió sin pedirlo)
+    const titled = module.responseMimeType ? { title: '', text: rawResponse } : takeSuggestedTitle(rawResponse);
+    const responseText = titled.text;
+    if (titled.title) lessonTitle = titled.title;
 
     currentResponseText = responseText;
     if (module.id === 'flashcards_frases') {
@@ -1322,8 +1361,9 @@ function reviewDeck(cards, title) {
   dom.saveBtn.classList.remove('hidden');
   dom.copyBtn.classList.remove('hidden');
   if (dom.exportHtmlBtn) dom.exportHtmlBtn.classList.remove('hidden');
-  setInputPanelCollapsed(true, title);
-  if (currentModule && currentModule.id === 'saved_lessons') showOutput();
+  const inSaved = currentModule && currentModule.id === 'saved_lessons';
+  setInputPanelCollapsed(true, title, inSaved ? 'Mazo' : 'Texto original');
+  if (inSaved) showOutput();
 }
 
 function renderDeckSection(container, type) {
@@ -1661,7 +1701,8 @@ function makeSavedLessonCard(lesson, selectedModuleFilter, showFolder = false) {
     const dateLabel = Number.isFinite(parsedDate) ? new Date(parsedDate).toLocaleDateString() : '';
     const lessonTag = isPhraseLesson(lesson) ? getPhraseTag(lesson.content) : '';
     const details = [showFolder ? lessonFolderName(lesson) : '', dateLabel].filter(Boolean).join(' · ');
-    info.innerHTML = `<strong class="saved-card-title">${escapeHtml(lesson.title)}</strong>${lessonTag ? ` <span class="saved-lesson-tag">${escapeHtml(lessonTag)}</span>` : ''}<br><small style="color: var(--text-secondary)">${escapeHtml(details)}</small>`;
+    info.innerHTML = `<strong class="saved-card-title">${escapeHtml(lesson.title)}</strong>${lessonTag ? `<span class="saved-lesson-tag">${escapeHtml(lessonTag)}</span>` : ''}<small class="saved-card-meta">${escapeHtml(details)}</small>`;
+    info.title = lesson.title || '';
 
     const actions = document.createElement('div');
     actions.className = 'saved-card-actions';
@@ -1690,9 +1731,14 @@ function makeSavedLessonCard(lesson, selectedModuleFilter, showFolder = false) {
 
     card.addEventListener('click', () => {
         if (card.classList.contains('renaming')) return;
-        loadLesson(lesson);
         dom.dynamicInputs.querySelectorAll('.saved-card.active').forEach(c => c.classList.remove('active'));
         card.classList.add('active');
+        loadLesson(lesson);
+        // La lista se pliega en una franja con el nombre; al tocarla se vuelve a la lista
+        if (currentModule && currentModule.id === 'saved_lessons') {
+            const folder = lessonFolderName(lesson);
+            setInputPanelCollapsed(true, [lesson.title, folder].filter(Boolean).join(' · '), 'Lección');
+        }
     });
 
     actions.appendChild(renameBtn);

@@ -150,3 +150,68 @@ test.describe('Mis Lecciones Guardadas', () => {
     await expect(page.locator('.saved-card-title')).toHaveText(['Original']);
   });
 });
+
+test.describe('Navegar por Mis Lecciones Guardadas', () => {
+  const many = Array.from({ length: 12 }, (_, i) => ({
+    id: String(1700000000000 + i * 1000), title: `Frase número ${i + 1}`, module: 'Traductor', moduleId: 'traductor',
+    content: `### Traducción\n<span class="fr-click">Bonjour ${i + 1}</span>`
+  }));
+
+  test('al abrir una lección la lista se pliega en una franja con su nombre y se vuelve a la lista', async ({ app, page }) => {
+    await page.setViewportSize({ width: 1353, height: 640 });
+    await seedLessons(page, many);
+    await openFolder(app, page, 'Traductor');
+    // Lista compacta: caben al menos 8 lecciones a la vez
+    const cardH = (await page.locator('.saved-card').first().boundingBox()).height;
+    expect(cardH).toBeLessThan(52);
+
+    await page.locator('.saved-card', { hasText: 'Frase número 3' }).click();
+    await expect(page.locator('#input-panel')).toHaveClass(/collapsed/);
+    await expect(page.locator('#input-panel-summary-text')).toContainText('Frase número 3 · Traductor');
+    await expect(page.locator('.input-panel-back')).toBeVisible();
+    await expect(page.locator('#output-content')).toContainText('Bonjour 3');
+    await expect(page.locator('#output-content')).toBeInViewport();
+
+    await page.locator('.input-panel-back').click();
+    await expect(page.locator('#input-panel')).not.toHaveClass(/collapsed/);
+    await expect(page.locator('#input-panel-toggle')).toBeHidden();
+    await expect(page.locator('.saved-card.active')).toContainText('Frase número 3');
+    await expect(page.locator('.saved-card.active')).toBeInViewport();
+
+    await page.locator('.saved-card', { hasText: 'Frase número 9' }).click();
+    await expect(page.locator('#input-panel-summary-text')).toContainText('Frase número 9');
+    await expect(page.locator('#output-content')).toContainText('Bonjour 9');
+  });
+});
+
+test.describe('Títulos cortos al guardar', () => {
+  test('con un texto largo se usa el título corto que sugiere la IA, sin mostrar la marca', async ({ app, gemini, page }) => {
+    gemini.reply('### Traducción\n<span class="fr-click">Je voudrais savoir si vous avez une chambre libre.</span>\n\n<div class="lesson-title-suggestion">Reservar una habitación</div>');
+    await app.generate('traductor', 'input_texto', 'Quisiera saber si ustedes tienen disponible una habitación doble para el fin de semana');
+    await app.waitIdle();
+    expect(JSON.parse(gemini.calls.at(-1).body).contents.at(-1).parts[0].text).toContain('lesson-title-suggestion');
+    await expect(page.locator('#output-content')).not.toContainText('Reservar una habitación');
+    await app.clickButton('save-btn');
+    const [lesson] = await app.lessons();
+    expect(lesson.title).toBe('Reservar una habitación');
+    expect(lesson.content).not.toContain('lesson-title-suggestion');
+  });
+
+  test('si la IA no da título, se corta en una palabra entera', async ({ app, gemini }) => {
+    gemini.reply('### Traducción\n<span class="fr-click">Bonjour</span>');
+    await app.generate('traductor', 'input_texto', 'Quisiera saber si ustedes tienen disponible una habitación doble');
+    await app.waitIdle();
+    await app.clickButton('save-btn');
+    const [lesson] = await app.lessons();
+    expect(lesson.title).toBe('Quisiera saber si ustedes tienen…');
+  });
+
+  test('un título corto escrito por el usuario se respeta y no se pide otro', async ({ app, gemini }) => {
+    gemini.reply('### Texto\n<span class="fr-click">Bonjour</span>');
+    await app.generate('lectura', 'input_tema', 'Invierno en Montreal');
+    await app.waitIdle();
+    expect(JSON.parse(gemini.calls.at(-1).body).contents.at(-1).parts[0].text).not.toContain('lesson-title-suggestion');
+    await app.clickButton('save-btn');
+    expect((await app.lessons())[0].title).toBe('Invierno en Montreal');
+  });
+});

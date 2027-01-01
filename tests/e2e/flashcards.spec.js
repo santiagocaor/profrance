@@ -83,6 +83,8 @@ test.describe('Mazo personal de tarjetas', () => {
     await page.getByRole('button', { name: 'Repasar mi mazo' }).click();
     await expect(app.output().locator('.flashcard-phrase-es')).toHaveText('Quisiera un café, por favor.');
 
+    // Al repasar, la lista se pliega como con una lección; se vuelve a ella para quitar la tarjeta
+    await page.locator('.input-panel-back').click();
     await page.getByRole('button', { name: /Quitar .* de mi mazo/ }).click();
     await expect(page.locator('.placeholder-text', { hasText: 'Aún no hay lecciones guardadas' })).toBeVisible();
   });
