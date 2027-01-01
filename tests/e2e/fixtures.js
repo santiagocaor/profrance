@@ -25,7 +25,7 @@ const CONTENT_TYPES = {
  * Simulado de la API de Gemini.
  * - reply(text): respuestas correctas con ese texto
  * - fail(status, message): responde siempre con ese error HTTP
- * - failOnce(status): un error y después respuestas correctas
+ * - failOnce(status, message?): un error (HTML, o JSON si hay mensaje) y después respuestas correctas
  * - hang(): nunca responde (para probar el tiempo máximo)
  * - delayMs: retraso antes de responder
  * - calls: peticiones recibidas { method, url, headers, body }
@@ -42,7 +42,7 @@ function createGeminiMock() {
     _mode: { type: 'ok' },
     reply(text) { this._text = text; this._mode = { type: 'ok' }; },
     fail(status, message = `HTTP ${status}`) { this._mode = { type: 'fail', status, message }; },
-    failOnce(status) { this._mode = { type: 'failOnce', status }; },
+    failOnce(status, message) { this._mode = { type: 'failOnce', status, message }; },
     hang() { this._mode = { type: 'hang' }; },
     async handle(route) {
       const req = route.request();
@@ -64,6 +64,9 @@ function createGeminiMock() {
       }
       if (mode.type === 'failOnce') {
         this._mode = { type: 'ok' };
+        if (mode.message) {
+          return route.fulfill({ status: mode.status, contentType: 'application/json', body: JSON.stringify({ error: { message: mode.message } }) });
+        }
         return route.fulfill({ status: mode.status, contentType: 'text/html', body: '<html>error</html>' });
       }
       return route.fulfill({

@@ -91,21 +91,44 @@ function errorMessageFrom(result) {
   return original;
 }
 
+// Razonamiento ("thinking") reducido: los modelos Flash actuales piensan mucho por defecto y una
+// lección podía tardar más del tiempo máximo. Para las tareas de la app basta con poco razonamiento.
+// Gemini 3 o posterior (y los alias "-latest", que apuntan a ellos) usan thinkingLevel; 2.5 Flash y
+// Flash-Lite, thinkingBudget (0 = sin razonamiento). Pro no permite desactivarlo: se deja como está.
+export function thinkingConfigFor(model) {
+  if (/^gemini-(flash|flash-lite)-latest$/.test(model)) return { thinkingLevel: 'low' };
+  const version = /^gemini-(\d+(?:\.\d+)?)-(flash|pro)/.exec(model);
+  if (!version) return null;
+  if (parseFloat(version[1]) >= 3) return { thinkingLevel: 'low' };
+  if (version[2] === 'flash') return { thinkingBudget: 0 };
+  return null;
+}
+
 async function requestModel(apiKey, model, prompt, { responseMimeType } = {}) {
   const generationConfig = { temperature: 0.7 };
   if (responseMimeType) generationConfig.responseMimeType = responseMimeType;
+  const thinkingConfig = thinkingConfigFor(model);
+  if (thinkingConfig) generationConfig.thinkingConfig = thinkingConfig;
+
+  const send = () => geminiFetch(apiKey, `models/${model}:generateContent`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      systemInstruction: { parts: [{ text: SYSTEM_INSTRUCTION }] },
+      contents: [{ role: 'user', parts: [{ text: prompt }] }],
+      generationConfig
+    })
+  });
 
   let result;
   try {
-    result = await geminiFetch(apiKey, `models/${model}:generateContent`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        systemInstruction: { parts: [{ text: SYSTEM_INSTRUCTION }] },
-        contents: [{ role: 'user', parts: [{ text: prompt }] }],
-        generationConfig
-      })
-    });
+    result = await send();
+    // Si el modelo no acepta ese ajuste de razonamiento, se repite la petición sin él
+    if (!result.ok && result.status === 400 && generationConfig.thinkingConfig &&
+        /thinking/i.test(result.data?.error?.message || '')) {
+      delete generationConfig.thinkingConfig;
+      result = await send();
+    }
   } catch (error) {
     if (error.name === 'AbortError') {
       // No se prueba otro modelo: el usuario ya esperó el tiempo máximo
@@ -132,7 +155,11 @@ async function requestModel(apiKey, model, prompt, { responseMimeType } = {}) {
   }
 
   const candidate = data.candidates[0];
-  const text = candidate.content?.parts?.[0]?.text;
+  // Se unen las partes de texto de la respuesta, dejando fuera las de razonamiento si las hubiera
+  const text = (candidate.content?.parts || [])
+    .filter(part => typeof part?.text === 'string' && !part.thought)
+    .map(part => part.text)
+    .join('');
   if (!text) {
     const finishReason = candidate.finishReason;
     throw new GeminiError(finishReason && finishReason !== 'STOP'
