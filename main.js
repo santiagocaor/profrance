@@ -299,6 +299,7 @@ function setupAuth() {
           if (currentModule && currentModule.deckType) {
             renderDeckSection(dom.dynamicInputs, currentModule.deckType);
           }
+          if (currentModule && currentModule.id === 'saved_lessons') renderSavedLessonsView(savedFolderShown);
           updateAddCardBtn(currentCardType);
         }
       });
@@ -1131,6 +1132,8 @@ async function checkPracticeAnswers() {
 // Tarjetas de Frases y Tarjetas de Memoria, y se sincronizan como las lecciones.
 
 const DECK_MODULE_BY_TYPE = { word: 'flashcards', phrase: 'flashcards_frases' };
+// Carpeta de Mis Lecciones Guardadas que muestra un mazo personal
+const DECK_FOLDER_PREFIX = '__mazo__';
 
 // Tarjeta que corresponde a lo que se muestra ahora (null si no se puede crear)
 function buildCurrentCard() {
@@ -1195,6 +1198,7 @@ function deleteDeckCard(cardId) {
     deleteFlashcardFromCloud(currentUser.uid, cardId).catch(e => console.error("Error al eliminar la tarjeta de la nube:", e));
   }
   if (currentModule && currentModule.deckType) renderDeckSection(dom.dynamicInputs, currentModule.deckType);
+  if (currentModule && currentModule.id === 'saved_lessons') renderSavedLessonsView(savedFolderShown);
   updateAddCardBtn(currentCardType);
 }
 
@@ -1209,6 +1213,7 @@ function reviewDeck(cards, title) {
   dom.copyBtn.classList.remove('hidden');
   if (dom.exportHtmlBtn) dom.exportHtmlBtn.classList.remove('hidden');
   setInputPanelCollapsed(true, title);
+  if (currentModule && currentModule.id === 'saved_lessons') showOutput();
 }
 
 function renderDeckSection(container, type) {
@@ -1378,13 +1383,44 @@ function renderSavedLessonsView(selectedModuleFilter = null) {
     savedFolderShown = selectedModuleFilter;
     const lessons = getSavedLessons();
     dom.dynamicInputs.innerHTML = '';
+    // Mazos personales (tarjetas añadidas desde el Traductor y el Diccionario): también se ven aquí
+    const decks = Object.keys(DECK_MODULE_BY_TYPE)
+      .map(type => ({ type, folder: `${DECK_FOLDER_PREFIX}${type}`, count: getSavedFlashcards().filter(c => c.type === type).length }))
+      .filter(d => d.count > 0);
     
-    if (lessons.length === 0) {
+    if (lessons.length === 0 && decks.length === 0) {
         dom.dynamicInputs.innerHTML = '<p class="placeholder-text">Aún no hay lecciones guardadas.</p>';
+        return;
+    }
+
+    const deck = decks.find(d => d.folder === selectedModuleFilter);
+    if (selectedModuleFilter && selectedModuleFilter.startsWith(DECK_FOLDER_PREFIX)) {
+        if (!deck) return renderSavedLessonsView(null);
+        const backBtn = document.createElement('button');
+        backBtn.className = 'saved-back-btn';
+        backBtn.innerHTML = '<span class="material-symbols-outlined">arrow_back</span> Volver a Carpetas';
+        backBtn.addEventListener('click', () => renderSavedLessonsView(null));
+        dom.dynamicInputs.appendChild(backBtn);
+        renderDeckSection(dom.dynamicInputs, deck.type);
         return;
     }
     
     if (!selectedModuleFilter) {
+        decks.forEach(d => {
+            const folder = document.createElement('div');
+            folder.className = 'saved-folder';
+            makeKeyboardButton(folder);
+            folder.innerHTML = `
+                <div class="saved-folder-info">
+                    <span class="material-symbols-outlined saved-folder-icon">style</span>
+                    <strong>${escapeHtml(`Mi mazo de ${getModuleTitle(DECK_MODULE_BY_TYPE[d.type])}`)}</strong>
+                </div>
+                <span class="saved-folder-count">${d.count} ${d.count === 1 ? 'tarjeta' : 'tarjetas'}</span>
+            `;
+            folder.addEventListener('click', () => renderSavedLessonsView(d.folder));
+            dom.dynamicInputs.appendChild(folder);
+        });
+
         // --- VISTA DE CARPETAS ---
         const modulesWithLessons = [...new Set(lessons.map(lessonFolderName))];
         
@@ -1514,6 +1550,7 @@ function loadLesson(lesson) {
       selectModule('pronunciador');
       const cleanText = lesson.content.replace(/<[^>]*>/g, '').trim();
       renderPronunciadorView(cleanText);
+      showOutput();
       return;
     } else {
       const html = marked.parse(preprocessMarkdown(lesson.content));
@@ -1530,6 +1567,14 @@ function loadLesson(lesson) {
     if(window.innerWidth <= 768) {
         closeSidebar();
     }
+    showOutput();
+}
+
+// La lista de guardados puede ser larga y la lección se abre debajo: se lleva la vista hasta ella
+function showOutput() {
+    const target = dom.outputContent.parentElement || dom.outputContent;
+    const reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    target.scrollIntoView({ behavior: reduceMotion ? 'auto' : 'smooth', block: 'start' });
 }
 
 function deleteLesson(id, selectedModuleFilter) {
