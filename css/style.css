@@ -2304,3 +2304,135 @@ body {
   top: 0.45rem;
   right: 0.6rem;
 }
+
+/* ==========================================================================
+   MIS LECCIONES GUARDADAS: LISTA COMPACTA Y FRANJA AL ABRIR UNA LECCIÓN
+   ========================================================================== */
+.saved-folder {
+  padding: 0.7rem 1rem;
+  margin-bottom: 0.5rem;
+  gap: 0.75rem;
+}
+
+.saved-folder-icon {
+  font-size: 1.5rem;
+}
+
+.saved-folder-info {
+  min-width: 0;
+}
+
+.saved-folder-info strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.saved-card {
+  padding: 0.35rem 0.5rem 0.35rem 1rem;
+  margin-bottom: 0.4rem;
+  gap: 0.5rem;
+}
+
+.saved-card-info {
+  display: flex;
+  align-items: baseline;
+  gap: 0.5rem;
+}
+
+.saved-card-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.saved-card .saved-lesson-tag {
+  flex: none;
+}
+
+.saved-card-meta {
+  flex: none;
+  margin-left: auto;
+  color: var(--text-secondary);
+  font-size: 0.8rem;
+  white-space: nowrap;
+}
+
+.saved-card-actions button {
+  width: 36px;
+  height: 36px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.saved-card-actions .material-symbols-outlined {
+  font-size: 1.2rem;
+}
+
+.saved-back-btn {
+  margin-bottom: 0.6rem;
+}
+
+/* En el móvil la fecha y la carpeta van debajo del nombre si no caben */
+@media (max-width: 768px) {
+  .saved-card-info {
+    flex-wrap: wrap;
+    row-gap: 0;
+  }
+  .saved-card-title {
+    flex: 1 1 100%;
+  }
+  .saved-card-meta {
+    margin-left: 0;
+  }
+  .saved-card .saved-lesson-tag {
+    order: 2;
+  }
+}
+
+/* Franja de la lección abierta */
+.input-panel-back {
+  display: none;
+  align-items: center;
+  gap: 0.3rem;
+  flex: none;
+  margin-left: auto;
+  padding: 0.3rem 0.8rem;
+  border-radius: 999px;
+  background: var(--md-sys-color-primary-container);
+  color: var(--md-sys-color-on-primary-container);
+  font-size: 0.85rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.input-panel-back .material-symbols-outlined {
+  font-size: 1.1rem;
+}
+
+.input-panel.saved-mode.collapsed .input-panel-back {
+  display: inline-flex;
+}
+
+.input-panel.saved-mode.collapsed .btn-toggle-input-panel {
+  display: none;
+}
+
+/* Móvil: los títulos largos de sección («Mis Lecciones Guardadas») en una sola línea */
+@media (max-width: 768px) {
+  .module-header h2 {
+    font-size: 1.35rem;
+    line-height: 1.2;
+  }
+  .module-header h2 .header-icon {
+    font-size: 1.5rem;
+  }
+}
+
+@media (max-width: 480px) {
+  .input-panel-back .back-long {
+    display: none;
+  }
+}
