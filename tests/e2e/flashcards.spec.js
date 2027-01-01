@@ -71,6 +71,22 @@ test.describe('Mazo personal de tarjetas', () => {
     await expect(flashcard.locator('.flashcard-phrase')).toContainText("Je voudrais un café, s'il vous plaît.");
   });
 
+  test('las tarjetas del Traductor también aparecen en Mis Lecciones Guardadas', async ({ app, gemini, page }) => {
+    gemini.reply(TRAD_DESDE_ESPANOL);
+    await app.generate('traductor', 'input_texto', 'Quisiera un café, por favor.');
+    await app.clickButton('add-card-btn');
+
+    await app.openModule('saved_lessons');
+    const folder = page.locator('.saved-folder', { hasText: 'Mi mazo de Tarjetas de Frases' });
+    await expect(folder).toContainText('1 tarjeta');
+    await folder.click();
+    await page.getByRole('button', { name: 'Repasar mi mazo' }).click();
+    await expect(app.output().locator('.flashcard-phrase-es')).toHaveText('Quisiera un café, por favor.');
+
+    await page.getByRole('button', { name: /Quitar .* de mi mazo/ }).click();
+    await expect(page.locator('.placeholder-text', { hasText: 'Aún no hay lecciones guardadas' })).toBeVisible();
+  });
+
   test('una traducción del francés toma el español de la respuesta', async ({ app, gemini, page }) => {
     gemini.reply(TRAD_DESDE_FRANCES);
     await app.generate('traductor', 'input_texto', "Je suis très fatigué aujourd'hui.");

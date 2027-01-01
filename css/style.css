@@ -286,6 +286,10 @@ body {
 
 .input-panel {
   flex: none;
+  /* Con muchos campos o una lista larga (Mis Lecciones Guardadas) el panel no debe ocupar todo:
+     se desplaza por dentro y deja sitio a la respuesta */
+  max-height: 55%;
+  overflow-y: auto;
   background-color: var(--panel-bg);
   border-radius: var(--radius);
   border: 1px solid var(--border-color);
@@ -878,6 +882,7 @@ body {
   .output-panel {
     flex: none;
     height: auto;
+    max-height: none;
     overflow-y: visible;
   }
 

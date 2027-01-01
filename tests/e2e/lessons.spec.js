@@ -26,6 +26,17 @@ test.describe('Módulo de cada lección', () => {
     await expect.poll(async () => (await app.serverDocs('users/A/saved_lessons'))[0]?.moduleId).toBe('traductor');
   });
 
+  test('al abrir una lección de una lista larga, la vista baja hasta ella', async ({ app, page }) => {
+    await seedLessons(page, Array.from({ length: 12 }, (_, i) => ({
+      id: String(1700000000000 + i), title: `Lección ${String.fromCharCode(65 + i)}`, module: 'Traductor', moduleId: 'traductor',
+      content: `### Traducción\nSalut ${i}`
+    })));
+    await openFolder(app, page, 'Traductor');
+    await page.locator('.saved-card', { hasText: 'Lección L' }).click();
+    await expect(app.output()).toContainText('Salut 11');
+    await expect(app.output()).toBeInViewport();
+  });
+
   test('las lecciones antiguas sin moduleId se agrupan y se muestran según su módulo', async ({ app, page }) => {
     await seedLessons(page, [
       { id: '1', title: 'Lectura antigua', content: LECTURA_CONTENT, module: 'Práctica de Lectura' },
