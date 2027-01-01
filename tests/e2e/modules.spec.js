@@ -69,3 +69,24 @@ test.describe('Diseño en el ordenador (1366x768)', () => {
     await expect(page.locator('#chat-user-input')).toBeInViewport({ ratio: 1 });
   });
 });
+
+test.describe('Ventana baja del ordenador (1353x640)', () => {
+  test.use({ viewport: { width: 1353, height: 640 } });
+
+  test('el formulario no tiene barra de desplazamiento propia y el botón de enviar se ve', async ({ app, page }) => {
+    for (const [id, variant] of [['flashcards'], ['flashcards', 'flashcards_frases'], ['lectura', 'dialogo'], ['conjugador']]) {
+      await app.openModule(id);
+      if (variant) await page.click(`.variant-btn[data-id="${variant}"]`);
+      const panel = page.locator('#input-panel');
+      expect(await panel.evaluate(el => el.scrollHeight <= el.clientHeight + 1), `${variant || id}: sin desplazamiento interno`).toBe(true);
+      await expect(page.locator('#submit-btn')).toBeInViewport({ ratio: 1 });
+    }
+  });
+
+  test('los campos cortos comparten fila', async ({ app, page }) => {
+    await app.openModule('lectura');
+    const nivel = await page.locator('#input_nivel').boundingBox();
+    const tema = await page.locator('#input_tema').boundingBox();
+    expect(Math.abs(nivel.y - tema.y)).toBeLessThan(4);
+  });
+});
