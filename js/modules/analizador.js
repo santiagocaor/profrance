@@ -6,7 +6,8 @@ export const analizadorModule = {
   title: 'Analizador de Texto',
   icon: 'document_scanner',
   adaptsToLevel: true,
-  description: 'Analiza, clasifica el nivel CEFR y traduce cualquier noticia, historia o texto en francés.',
+  practice: true,
+  description: 'Analiza, clasifica el nivel CEFR y traduce cualquier noticia, historia o texto en francés, con preguntas de comprensión.',
   inputs: [
     { id: 'input_texto', label: 'Pega aquí tu texto, noticia o historia en francés', type: 'textarea', placeholder: 'Pega aquí un artículo de periódico, correo electrónico, historia o diálogo en francés para analizarlo...' }
   ],
@@ -58,5 +59,11 @@ IMPORTANTE: Envuelve cualquier palabra, construcción, verbo o frase en francés
 * **Marcadores discursivos**:
   - <span class="fr-click">[marcador discursivo]</span> : [traducción directa]
 
-[NOTA DE QUEBEC OPCIONAL: solo si el texto tiene vocabulario, modismos o usos que en Quebec se dicen o entienden de forma distinta y útil para el estudiante, termina la respuesta con una línea horizontal (---) y debajo **Nota en Quebec**: seguida de la explicación breve. Esta nota va SIEMPRE al final, debajo de todo lo anterior. Si no hay nada relevante, NO escribas la línea horizontal ni la nota.]`
+[NOTA DE QUEBEC OPCIONAL: solo si el texto tiene vocabulario, modismos o usos que en Quebec se dicen o entienden de forma distinta y útil para el estudiante, escribe aquí, al final de la Explicación del Texto, una línea horizontal (---) y debajo **Nota en Quebec**: seguida de la explicación breve. Si no hay nada relevante, NO escribas la línea horizontal ni la nota.]
+
+### <span class="material-symbols-outlined">help</span> Preguntas de comprensión
+3 preguntas numeradas, formuladas en francés (envueltas en <span class="fr-click">...</span>), para que yo las responda en francés y compruebe si entendí el texto. NO escribas aquí las respuestas.
+
+### <span class="material-symbols-outlined">check_circle</span> Respuestas
+Una respuesta modelo breve en francés para cada pregunta, numeradas igual y envueltas en <span class="fr-click">...</span>, indicando en español la parte del texto que la justifica. Esta sección debe ser la última de la respuesta.`
 };

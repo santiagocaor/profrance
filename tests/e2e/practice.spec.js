@@ -1,6 +1,6 @@
 import { test, expect } from './fixtures.js';
 
-// Formato que piden los prompts del Evaluador (quiz) y del Decodificador de Gramática
+// Ejercicios con soluciones: formato de un quiz (lecciones guardadas del antiguo Evaluador) y del Decodificador de Gramática
 const QUIZ = [
   '### Preguntas',
   '1. Quiero un café.',
@@ -34,9 +34,9 @@ const promptOf = (gemini, index = -1) => {
 };
 
 test.describe('Ejercicios: respuestas ocultas y corrección', () => {
-  test('el quiz oculta las respuestas hasta pulsar "Ver respuestas"', async ({ app, gemini, page }) => {
+  test('las respuestas quedan ocultas hasta pulsar "Ver respuestas"', async ({ app, gemini, page }) => {
     gemini.reply(QUIZ);
-    await app.generate('quiz', 'input_estudio', 'el verbo vouloir');
+    await app.generate('gramatica', 'input_regla', 'el verbo vouloir');
 
     await expect(app.output()).toContainText('Quiero un café.');
     const answers = app.output().locator('details.answer-reveal');
@@ -60,7 +60,7 @@ test.describe('Ejercicios: respuestas ocultas y corrección', () => {
 
   test('el estudiante escribe sus respuestas y la IA las corrige', async ({ app, gemini, page }) => {
     gemini.reply(QUIZ);
-    await app.generate('quiz', 'input_estudio', 'el verbo vouloir');
+    await app.generate('gramatica', 'input_regla', 'el verbo vouloir');
 
     const box = page.locator('#practice-box');
     await expect(box).toBeVisible();
@@ -83,7 +83,7 @@ test.describe('Ejercicios: respuestas ocultas y corrección', () => {
 
   test('sin respuestas escritas no se llama a la IA', async ({ app, gemini, page }) => {
     gemini.reply(QUIZ);
-    await app.generate('quiz', 'input_estudio', 'el verbo vouloir');
+    await app.generate('gramatica', 'input_regla', 'el verbo vouloir');
     const before = gemini.calls.length;
     await app.clickButton('practice-check-btn');
     await expect(page.locator('#practice-answers')).toBeFocused();
@@ -96,7 +96,7 @@ test.describe('Ejercicios: respuestas ocultas y corrección', () => {
     await expect(page.locator('#practice-box')).toBeHidden();
 
     gemini.reply(QUIZ);
-    await app.generate('quiz', 'input_estudio', 'saludos');
+    await app.generate('gramatica', 'input_regla', 'saludos');
     await expect(page.locator('#practice-box')).toBeVisible();
 
     await app.openModule('traductor');
@@ -105,26 +105,26 @@ test.describe('Ejercicios: respuestas ocultas y corrección', () => {
 
   test('una corrección que llega tarde, tras cambiar de módulo, se descarta', async ({ app, gemini, page }) => {
     gemini.reply(QUIZ);
-    await app.generate('quiz', 'input_estudio', 'saludos');
+    await app.generate('gramatica', 'input_regla', 'saludos');
 
     gemini.reply(CORRECCION);
     gemini.delayMs = 500;
     await page.fill('#practice-answers', '1. Je veux un café.');
     await app.clickButton('practice-check-btn');
-    await app.openModule('quiz');
+    await app.openModule('gramatica');
 
     await page.waitForTimeout(800);
     await expect(page.locator('#practice-result')).toBeEmpty();
     await expect(page.locator('#practice-check-btn')).toBeEnabled();
   });
 
-  test('una lección guardada de quiz conserva las respuestas ocultas y la corrección', async ({ app, gemini, page }) => {
+  test('una lección guardada con ejercicios conserva las respuestas ocultas y la corrección', async ({ app, gemini, page }) => {
     gemini.reply(QUIZ);
-    await app.generate('quiz', 'input_estudio', 'saludos');
+    await app.generate('gramatica', 'input_regla', 'saludos');
     await app.clickButton('save-btn');
 
     await app.openModule('saved_lessons');
-    await page.locator('.saved-folder', { hasText: 'Evaluador' }).click();
+    await page.locator('.saved-folder', { hasText: 'Decodificador' }).click();
     await page.locator('.saved-card', { hasText: 'saludos' }).click();
 
     await expect(app.output().locator('details.answer-reveal')).toHaveCount(1);

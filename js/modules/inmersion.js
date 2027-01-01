@@ -1,7 +1,10 @@
 import { userText } from '../prompts.js';
 
+// Retirado del menú (enero 2027): el Analizador de Texto hace ahora sus preguntas de comprensión.
+// Se conserva solo para abrir las lecciones guardadas con él.
 export const inmersionModule = {
   id: 'inmersion',
+  retired: true,
   title: 'Taller de Inmersión Textual',
   icon: 'article',
   adaptsToLevel: true,

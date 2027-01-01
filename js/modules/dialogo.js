@@ -2,6 +2,8 @@ import { userText } from '../prompts.js';
 
 export const dialogoModule = {
   id: 'dialogo',
+  group: 'lectura',
+  variantLabel: 'Diálogo',
   layout: 'lectura',
   usesLevelGuide: true,
   title: 'Práctica de Diálogo',
