@@ -130,6 +130,40 @@ function setInputPanelCollapsed(collapsed, summary = '') {
   }
 }
 
+// Ajustes de la barra lateral (nivel, API Key, respaldo y sincronización): se pliegan para dejar
+// sitio a los módulos. Abiertos si falta la API Key; si no, como los dejó el usuario.
+const SETTINGS_OPEN_KEY = 'settingsOpen';
+
+function setSettingsOpen(open, remember = true) {
+  const toggle = document.getElementById('settings-toggle');
+  const body = document.getElementById('settings-body');
+  if (!toggle || !body) return;
+  toggle.setAttribute('aria-expanded', String(open));
+  body.hidden = !open;
+  toggle.title = open ? 'Plegar los ajustes' : 'Mostrar los ajustes';
+  if (remember) {
+    try { localStorage.setItem(SETTINGS_OPEN_KEY, open ? '1' : '0'); } catch (_) { /* almacenamiento no disponible */ }
+  }
+}
+
+function updateSettingsSummary() {
+  const summary = document.getElementById('settings-summary');
+  if (!summary) return;
+  const level = dom.userLevel && dom.userLevel.value;
+  summary.textContent = level ? ` · ${level}` : '';
+}
+
+function setupSettingsToggle() {
+  const toggle = document.getElementById('settings-toggle');
+  if (!toggle) return;
+  const remembered = localStorage.getItem(SETTINGS_OPEN_KEY);
+  const hasKey = Boolean(dom.apiKeyInput.value.trim());
+  setSettingsOpen(!hasKey || remembered === '1', false);
+  toggle.addEventListener('click', () => setSettingsOpen(toggle.getAttribute('aria-expanded') !== 'true'));
+  if (dom.userLevel) dom.userLevel.addEventListener('change', updateSettingsSummary);
+  updateSettingsSummary();
+}
+
 function init() {
   const savedKey = localStorage.getItem('geminiApiKey');
   if (savedKey) {
@@ -138,6 +172,7 @@ function init() {
   renderNav();
   selectModule(modules[0].id);
   setupEvents();
+  setupSettingsToggle();
   setupAuth();
 }
 
@@ -349,6 +384,7 @@ function renderNav() {
     btn.className = 'nav-item';
     if (mod.icon) {
       btn.innerHTML = `<span class="material-symbols-outlined nav-icon">${mod.icon}</span><span>${mod.title}</span>`;
+      btn.title = mod.title;
     } else {
       btn.textContent = mod.title;
     }
@@ -579,6 +615,8 @@ function setupEvents() {
     
     const apiKey = dom.apiKeyInput.value.trim();
     if (!apiKey) {
+      setSettingsOpen(true);
+      if (window.innerWidth <= 768) openSidebar();
       dom.apiKeyInput.focus();
       dom.apiKeyInput.style.borderColor = 'var(--md-sys-color-error)';
       dom.outputContent.innerHTML = `<div style="color: var(--md-sys-color-on-error-container); font-weight: 500; padding: 1.2rem; background: var(--md-sys-color-error-container); border-radius: 16px; display: flex; align-items: center; gap: 0.6rem;">

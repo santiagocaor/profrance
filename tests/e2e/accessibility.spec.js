@@ -69,3 +69,30 @@ test.describe('Accesibilidad', () => {
     await expect.poll(() => page.evaluate(() => window.__spoken)).toEqual(['Bonjour tout le monde']);
   });
 });
+
+test.describe('Ajustes plegables de la barra lateral', () => {
+  test('se pliegan, se recuerdan y se abren solos si falta la API Key', async ({ app, page }) => {
+    const toggle = page.locator('#settings-toggle');
+    await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    await page.selectOption('#user-level', 'B1');
+    await expect(toggle).toContainText('Ajustes · B1');
+
+    await toggle.click();
+    await expect(page.locator('#api-key')).toBeHidden();
+    await page.evaluate(() => localStorage.setItem('geminiApiKey', 'test-api-key'));
+    await page.reload();
+    await expect(page.locator('#settings-toggle')).toHaveAttribute('aria-expanded', 'false');
+
+    // Sin API Key, al generar se abren los ajustes y se enfoca el campo
+    await page.evaluate(() => { document.getElementById('api-key').value = ''; });
+    await app.submit('traductor', 'input_texto', 'hola');
+    await expect(page.locator('#api-key')).toBeVisible();
+    await expect(page.locator('#api-key')).toBeFocused();
+  });
+
+  test('en el ordenador (1366x768) se ven todos los módulos con los ajustes plegados', async ({ app, page }) => {
+    await page.setViewportSize({ width: 1366, height: 768 });
+    await page.locator('#settings-toggle').click();
+    await expect(page.locator('.nav-item').last()).toBeInViewport({ ratio: 1 });
+  });
+});
