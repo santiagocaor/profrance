@@ -391,7 +391,10 @@ function selectModule(id) {
   dom.desc.textContent = currentModule.description;
 
   // Reset output
-  dom.outputContent.innerHTML = '<p class="placeholder-text">La respuesta aparecerá aquí...</p>';
+  dom.outputContent.innerHTML = currentModule.id === 'saved_lessons'
+    ? '<p class="placeholder-text">Elige una lección de la lista para verla aquí.</p>'
+    : '<p class="placeholder-text">La respuesta aparecerá aquí...</p>';
+  if (dom.outputPanel) dom.outputPanel.classList.remove('chat-mode');
   dom.saveBtn.classList.add('hidden');
   dom.copyBtn.classList.add('hidden');
   if (dom.exportHtmlBtn) dom.exportHtmlBtn.classList.add('hidden');
@@ -422,7 +425,8 @@ function renderInputs(inputs) {
   if (currentModule.id === 'saved_lessons') {
       dom.submitBtn.classList.add('hidden');
       if (dom.outputPanel) dom.outputPanel.style.display = '';
-      if (dom.inputPanel) { dom.inputPanel.style.flex = ''; dom.inputPanel.style.maxWidth = ''; dom.inputPanel.style.margin = ''; }
+      if (dom.inputPanel) { dom.inputPanel.style.flex = ''; dom.inputPanel.style.maxHeight = ''; dom.inputPanel.style.maxWidth = ''; dom.inputPanel.style.margin = ''; }
+      savedSearchQuery = '';
       renderSavedLessonsView();
       return;
   }
@@ -432,6 +436,7 @@ function renderInputs(inputs) {
       if (dom.outputPanel) dom.outputPanel.style.display = 'none';
       if (dom.inputPanel) {
           dom.inputPanel.style.flex = '1';
+          dom.inputPanel.style.maxHeight = 'none';
           dom.inputPanel.style.maxWidth = '640px';
           dom.inputPanel.style.margin = '0 auto';
       }
@@ -440,7 +445,7 @@ function renderInputs(inputs) {
   }
   
   if (dom.outputPanel) dom.outputPanel.style.display = '';
-  if (dom.inputPanel) { dom.inputPanel.style.flex = ''; dom.inputPanel.style.maxWidth = ''; dom.inputPanel.style.margin = ''; }
+  if (dom.inputPanel) { dom.inputPanel.style.flex = ''; dom.inputPanel.style.maxHeight = ''; dom.inputPanel.style.maxWidth = ''; dom.inputPanel.style.margin = ''; }
   dom.submitBtn.classList.remove('hidden');
   
   inputs.forEach(input => {
@@ -1377,6 +1382,7 @@ function saveCurrentLesson() {
 // Etiqueta elegida dentro de la carpeta de Tarjetas de Frases (null = todas)
 let savedTagFilter = null;
 let savedFolderShown = null;
+let savedSearchQuery = '';
 
 function renderSavedLessonsView(selectedModuleFilter = null) {
     if (selectedModuleFilter !== savedFolderShown) savedTagFilter = null;
@@ -1391,6 +1397,23 @@ function renderSavedLessonsView(selectedModuleFilter = null) {
     if (lessons.length === 0 && decks.length === 0) {
         dom.dynamicInputs.innerHTML = '<p class="placeholder-text">Aún no hay lecciones guardadas.</p>';
         return;
+    }
+
+    // Buscador: con texto, busca en todas las carpetas a la vez
+    if (lessons.length > 0) {
+        dom.dynamicInputs.appendChild(buildSavedSearchBar(selectedModuleFilter));
+        const query = normalizeSearch(savedSearchQuery);
+        if (query) {
+            const matches = sortNewestFirst(lessons).filter(l => lessonMatches(l, query));
+            if (!matches.length) {
+                const empty = document.createElement('p');
+                empty.className = 'placeholder-text';
+                empty.textContent = `No hay lecciones que coincidan con «${savedSearchQuery.trim()}».`;
+                dom.dynamicInputs.appendChild(empty);
+            }
+            matches.forEach(lesson => dom.dynamicInputs.appendChild(makeSavedLessonCard(lesson, selectedModuleFilter, true)));
+            return;
+        }
     }
 
     const deck = decks.find(d => d.folder === selectedModuleFilter);
@@ -1422,7 +1445,7 @@ function renderSavedLessonsView(selectedModuleFilter = null) {
         });
 
         // --- VISTA DE CARPETAS ---
-        const modulesWithLessons = [...new Set(lessons.map(lessonFolderName))];
+        const modulesWithLessons = [...new Set(sortNewestFirst(lessons).map(lessonFolderName))];
         
         modulesWithLessons.forEach(modName => {
             const count = lessons.filter(l => lessonFolderName(l) === modName).length;
@@ -1436,7 +1459,7 @@ function renderSavedLessonsView(selectedModuleFilter = null) {
                     <span class="material-symbols-outlined saved-folder-icon">folder</span>
                     <strong>${escapeHtml(modName)}</strong>
                 </div>
-                <span class="saved-folder-count">${count} guardadas</span>
+                <span class="saved-folder-count">${count} ${count === 1 ? 'guardada' : 'guardadas'}</span>
             `;
             
             folder.addEventListener('click', () => renderSavedLessonsView(modName));
@@ -1450,7 +1473,7 @@ function renderSavedLessonsView(selectedModuleFilter = null) {
         backBtn.addEventListener('click', () => renderSavedLessonsView(null));
         dom.dynamicInputs.appendChild(backBtn);
         
-        let filtered = lessons.filter(l => lessonFolderName(l) === selectedModuleFilter);
+        let filtered = sortNewestFirst(lessons.filter(l => lessonFolderName(l) === selectedModuleFilter));
 
         // Mazos de frases: filtro por etiqueta
         const tagOf = (lesson) => isPhraseLesson(lesson) ? getPhraseTag(lesson.content) : '';
@@ -1481,34 +1504,145 @@ function renderSavedLessonsView(selectedModuleFilter = null) {
             if (savedTagFilter) filtered = filtered.filter(l => tagOf(l).toLowerCase() === savedTagFilter.toLowerCase());
         }
         
-        filtered.forEach(lesson => {
-            const card = document.createElement('div');
-            card.className = 'saved-card';
-            makeKeyboardButton(card);
-            
-            const info = document.createElement('div');
-            const parsedDate = parseInt(lesson.id, 10);
-            const dateLabel = Number.isFinite(parsedDate) ? new Date(parsedDate).toLocaleDateString() : '';
-            const lessonTag = tagOf(lesson);
-            info.innerHTML = `<strong>${escapeHtml(lesson.title)}</strong>${lessonTag ? ` <span class="saved-lesson-tag">${escapeHtml(lessonTag)}</span>` : ''}<br><small style="color: var(--text-secondary)">${escapeHtml(dateLabel)}</small>`;
-            
-            const delBtn = document.createElement('button');
-            delBtn.className = 'saved-delete-btn';
-            delBtn.innerHTML = '<span class="material-symbols-outlined">delete</span>';
-            delBtn.title = "Eliminar lección";
-            
-            delBtn.addEventListener('click', (e) => {
-                e.stopPropagation();
-                deleteLesson(lesson.id, selectedModuleFilter);
-            });
-            
-            card.addEventListener('click', () => loadLesson(lesson));
-            
-            card.appendChild(info);
-            card.appendChild(delBtn);
-            dom.dynamicInputs.appendChild(card);
-        });
+        filtered.forEach(lesson => dom.dynamicInputs.appendChild(makeSavedLessonCard(lesson, selectedModuleFilter)));
     }
+}
+
+// Más nuevas primero: el id de una lección es la hora en que se guardó (los ids no numéricos, al final)
+function sortNewestFirst(lessons) {
+    const time = (l) => { const t = parseInt(l.id, 10); return Number.isFinite(t) ? t : -Infinity; };
+    return [...lessons].sort((a, b) => time(b) - time(a));
+}
+
+// Texto comparable: sin mayúsculas ni acentos, para que «leccion» encuentre «Lección»
+function normalizeSearch(text) {
+    return String(text || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+}
+
+function lessonMatches(lesson, query) {
+    const text = `${lesson.title || ''} ${lessonFolderName(lesson) || ''} ${String(lesson.content || '').replace(/<[^>]*>/g, ' ')}`;
+    return normalizeSearch(text).includes(query);
+}
+
+function buildSavedSearchBar(selectedModuleFilter) {
+    const bar = document.createElement('div');
+    bar.className = 'saved-search';
+    bar.innerHTML = `
+        <span class="material-symbols-outlined" aria-hidden="true">search</span>
+        <input type="search" id="saved-search-input" placeholder="Buscar lecciones" aria-label="Buscar en las lecciones guardadas" maxlength="100" autocomplete="off">
+    `;
+    const input = bar.querySelector('input');
+    input.value = savedSearchQuery;
+    input.addEventListener('input', () => {
+        savedSearchQuery = input.value;
+        const caret = input.selectionStart;
+        renderSavedLessonsView(selectedModuleFilter);
+        const again = document.getElementById('saved-search-input');
+        if (again) { again.focus(); again.setSelectionRange(caret, caret); }
+    });
+    return bar;
+}
+
+function makeSavedLessonCard(lesson, selectedModuleFilter, showFolder = false) {
+    const card = document.createElement('div');
+    card.className = 'saved-card';
+    card.dataset.lessonId = lesson.id;
+    if (currentLoadedLesson && currentLoadedLesson.id === lesson.id) card.classList.add('active');
+    makeKeyboardButton(card);
+
+    const info = document.createElement('div');
+    info.className = 'saved-card-info';
+    const parsedDate = parseInt(lesson.id, 10);
+    const dateLabel = Number.isFinite(parsedDate) ? new Date(parsedDate).toLocaleDateString() : '';
+    const lessonTag = isPhraseLesson(lesson) ? getPhraseTag(lesson.content) : '';
+    const details = [showFolder ? lessonFolderName(lesson) : '', dateLabel].filter(Boolean).join(' · ');
+    info.innerHTML = `<strong class="saved-card-title">${escapeHtml(lesson.title)}</strong>${lessonTag ? ` <span class="saved-lesson-tag">${escapeHtml(lessonTag)}</span>` : ''}<br><small style="color: var(--text-secondary)">${escapeHtml(details)}</small>`;
+
+    const actions = document.createElement('div');
+    actions.className = 'saved-card-actions';
+
+    const renameBtn = document.createElement('button');
+    renameBtn.type = 'button';
+    renameBtn.className = 'saved-rename-btn';
+    renameBtn.innerHTML = '<span class="material-symbols-outlined" aria-hidden="true">edit</span>';
+    renameBtn.title = 'Cambiar el nombre';
+    renameBtn.setAttribute('aria-label', `Cambiar el nombre de ${lesson.title || 'la lección'}`);
+    renameBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        startRenameLesson(card, lesson, selectedModuleFilter);
+    });
+
+    const delBtn = document.createElement('button');
+    delBtn.type = 'button';
+    delBtn.className = 'saved-delete-btn';
+    delBtn.innerHTML = '<span class="material-symbols-outlined" aria-hidden="true">delete</span>';
+    delBtn.title = "Eliminar lección";
+    delBtn.setAttribute('aria-label', `Eliminar ${lesson.title || 'la lección'}`);
+    delBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        deleteLesson(lesson.id, selectedModuleFilter);
+    });
+
+    card.addEventListener('click', () => {
+        if (card.classList.contains('renaming')) return;
+        loadLesson(lesson);
+        dom.dynamicInputs.querySelectorAll('.saved-card.active').forEach(c => c.classList.remove('active'));
+        card.classList.add('active');
+    });
+
+    actions.appendChild(renameBtn);
+    actions.appendChild(delBtn);
+    card.appendChild(info);
+    card.appendChild(actions);
+    return card;
+}
+
+const LESSON_TITLE_MAX = 200;
+
+// Cambia el título por un campo de texto: Enter o salir del campo guarda, Escape cancela
+function startRenameLesson(card, lesson, selectedModuleFilter) {
+    const titleEl = card.querySelector('.saved-card-title');
+    if (!titleEl || card.classList.contains('renaming')) return;
+    card.classList.add('renaming');
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.className = 'saved-rename-input';
+    input.maxLength = LESSON_TITLE_MAX;
+    input.value = lesson.title || '';
+    input.setAttribute('aria-label', 'Nuevo nombre de la lección');
+    titleEl.replaceWith(input);
+    input.focus();
+    input.select();
+
+    let done = false;
+    const finish = (save) => {
+        if (done) return;
+        done = true;
+        const newTitle = input.value.trim();
+        if (save && newTitle && newTitle !== lesson.title) renameLesson(lesson.id, newTitle);
+        renderSavedLessonsView(selectedModuleFilter);
+    };
+    input.addEventListener('click', (e) => e.stopPropagation());
+    input.addEventListener('keydown', (e) => {
+        e.stopPropagation();
+        if (e.key === 'Enter') { e.preventDefault(); finish(true); }
+        if (e.key === 'Escape') { e.preventDefault(); finish(false); }
+    });
+    input.addEventListener('blur', () => finish(true));
+}
+
+function renameLesson(id, newTitle) {
+    const lessons = getSavedLessons();
+    const lesson = lessons.find(l => l.id === id);
+    if (!lesson) return;
+    lesson.title = newTitle.slice(0, LESSON_TITLE_MAX);
+    lesson.updatedAt = new Date().toISOString();
+    localStorage.setItem(LESSONS_KEY, JSON.stringify(lessons));
+    if (currentLoadedLesson && currentLoadedLesson.id === id) {
+        currentLoadedLesson = lesson;
+        currentLessonTitle = lesson.title;
+    }
+    if (currentUser) uploadLesson(currentUser.uid, lesson);
 }
 
 function loadLesson(lesson) {
@@ -1868,6 +2002,7 @@ function renderChatInterface(apiKey) {
         }
     }
     
+    if (dom.outputPanel) dom.outputPanel.classList.add('chat-mode');
     dom.outputContent.innerHTML = `
       <div class="chat-container">
         <div class="chat-messages" id="chat-messages-box"></div>
@@ -2005,8 +2140,8 @@ function renderPronunciadorView(initialText = '') {
           </button>
         </div>
         
-        <div style="display: flex; align-items: center; justify-content: center; gap: 0.8rem; flex-wrap: wrap;">
-          <span style="font-size: 1rem; font-weight: 600; color: var(--md-sys-color-on-surface-variant); margin-right: 0.2rem;">Velocidad:</span>
+        <div class="pronunciador-speed-row" style="display: flex; align-items: center; justify-content: center; gap: 0.8rem; flex-wrap: wrap;">
+          <span class="speed-row-label" style="font-size: 1rem; font-weight: 600; color: var(--md-sys-color-on-surface-variant); margin-right: 0.2rem;">Velocidad:</span>
           <button type="button" class="btn-speed-pill ${pronunciadorAudioRate === 1.0 ? 'active' : ''}" data-rate="1.0">100%</button>
           <button type="button" class="btn-speed-pill ${pronunciadorAudioRate === 0.75 ? 'active' : ''}" data-rate="0.75">75%</button>
           <button type="button" class="btn-speed-pill ${pronunciadorAudioRate === 0.5 ? 'active' : ''}" data-rate="0.5">50%</button>

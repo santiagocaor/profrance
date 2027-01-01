@@ -570,6 +570,7 @@ body {
   box-shadow: none;
 }
 
+@media (hover: hover) {
 .btn-speed:hover,
 .output-actions button:hover {
   background: var(--bg-hover);
@@ -577,6 +578,7 @@ body {
   color: var(--text-primary);
   transform: translateY(-2px);
   box-shadow: var(--elevation-1);
+}
 }
 
 .btn-speed.active {
@@ -626,6 +628,11 @@ body {
 .output-actions {
   display: flex;
   gap: 0.5rem;
+}
+
+/* Sin respuesta todavía, los controles de velocidad de audio no sirven de nada */
+.output-panel:has(#output-content > .placeholder-text:only-child) #audio-speed-box {
+  display: none;
 }
 
 .hidden {
@@ -867,8 +874,47 @@ body {
     padding: 1rem;
   }
 
+  .module-header {
+    margin-bottom: 1.2rem;
+  }
+
   .module-header h2 {
     font-size: 1.6rem;
+  }
+
+  .module-header p {
+    font-size: 0.95rem;
+    line-height: 1.45;
+  }
+
+  /* Menú en el móvil: se desplaza entero, para ver todos los módulos y no solo una franja */
+  .sidebar {
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+
+  #module-nav {
+    flex: none;
+    overflow: visible;
+  }
+
+  /* Pronunciador: la palabra Velocidad en su propia línea y las cuatro velocidades juntas */
+  .pronunciador-speed-row {
+    gap: 0.4rem !important;
+  }
+
+  .pronunciador-speed-row .speed-row-label {
+    flex-basis: 100%;
+    text-align: center;
+    margin: 0 0 0.2rem 0 !important;
+  }
+
+  .btn-speed-pill {
+    padding: 0.5rem 0.9rem;
+  }
+
+  .chat-bubble {
+    max-width: 88%;
   }
 
   .workspace {
@@ -1046,6 +1092,27 @@ body {
   min-height: 400px;
 }
 
+/* En el ordenador el chat ocupa el alto disponible y el campo para responder queda siempre a la vista */
+@media (min-width: 769px) {
+  .output-panel.chat-mode #output-content {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+  }
+
+  .output-panel.chat-mode .chat-container {
+    flex: 1;
+    min-height: 0;
+    height: auto;
+  }
+
+  .output-panel.chat-mode .chat-messages {
+    max-height: none;
+    min-height: 0;
+  }
+}
+
 .chat-messages {
   flex: 1;
   overflow-y: auto;
@@ -1108,8 +1175,8 @@ body {
 .chat-input-bar button {
   flex-shrink: 0;
   padding: 0.8rem 1.5rem;
-  background-color: var(--text-primary);
-  color: var(--bg-color);
+  background-color: var(--md-sys-color-primary);
+  color: var(--md-sys-color-on-primary);
   border: none;
   border-radius: var(--radius);
   font-weight: 600;
@@ -1436,6 +1503,7 @@ body {
 }
 
 .saved-folder-count {
+  white-space: nowrap;
   color: var(--text-secondary);
   font-size: 0.9em;
   margin-left: auto;
@@ -1455,6 +1523,74 @@ body {
 
 .saved-card:hover {
   background-color: var(--bg-hover);
+}
+
+.saved-card.active {
+  border-color: var(--md-sys-color-primary);
+  background-color: var(--bg-hover);
+}
+
+.saved-card-info {
+  min-width: 0;
+  flex: 1;
+}
+
+.saved-card-actions {
+  display: flex;
+  gap: 0.25rem;
+  flex-shrink: 0;
+}
+
+.saved-rename-btn {
+  background: transparent;
+  border: none;
+  cursor: pointer;
+  color: var(--text-secondary);
+  padding: 4px;
+  border-radius: 50%;
+  transition: color 0.2s;
+}
+
+.saved-rename-btn:hover {
+  color: var(--md-sys-color-primary);
+}
+
+.saved-rename-input {
+  width: 100%;
+  max-width: 32rem;
+  font: inherit;
+  font-weight: 600;
+  padding: 0.3rem 0.5rem;
+  border: 1px solid var(--md-sys-color-primary);
+  border-radius: 8px;
+  background: var(--panel-bg);
+  color: var(--text-primary);
+}
+
+.saved-search {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin-bottom: 1rem;
+  padding: 0.5rem 0.9rem;
+  border: 1px solid var(--border-color);
+  border-radius: 999px;
+  background: var(--bg-color);
+  color: var(--text-secondary);
+}
+
+.saved-search:focus-within {
+  border-color: var(--md-sys-color-primary);
+}
+
+.saved-search input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  font: inherit;
+  color: var(--text-primary);
+  outline: none;
 }
 
 .saved-delete-btn {
