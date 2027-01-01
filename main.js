@@ -100,6 +100,15 @@ function cancelActiveRequest() {
   setLoading(false);
 }
 
+// Los cuadros de texto empiezan con una línea y crecen con lo que se escribe
+const TEXTAREA_MAX = 260;
+function autoGrow(el) {
+  if (!el || el.tagName !== 'TEXTAREA' || !el.isConnected || !el.offsetParent) return;
+  el.style.height = 'auto';
+  const border = el.offsetHeight - el.clientHeight;
+  el.style.height = Math.min(el.scrollHeight + border, TEXTAREA_MAX) + 'px';
+}
+
 function setInputPanelCollapsed(collapsed, summary = '', label = 'Texto original') {
   if (!dom.inputPanel) return;
   if (currentModule?.fixedInputPanel) {
@@ -122,6 +131,7 @@ function setInputPanelCollapsed(collapsed, summary = '', label = 'Texto original
     }
   } else {
     dom.inputPanel.classList.remove('collapsed');
+    dom.dynamicInputs.querySelectorAll('textarea').forEach(autoGrow);
     if (dom.inputPanelToggle) {
       const icon = dom.btnToggleInputPanel ? dom.btnToggleInputPanel.querySelector('.material-symbols-outlined') : null;
       if (icon) icon.textContent = 'expand_less';
@@ -469,6 +479,8 @@ function selectModule(id) {
 }
 
 function renderInputs(inputs) {
+  // El botón de enviar va junto al último campo: sacarlo antes de vaciar los campos
+  dom.form.appendChild(dom.submitBtn);
   dom.dynamicInputs.innerHTML = '';
   
   if (currentModule.id === 'saved_lessons') {
@@ -498,7 +510,7 @@ function renderInputs(inputs) {
   dom.submitBtn.classList.remove('hidden');
   renderVariantSwitch(dom.dynamicInputs);
   
-  inputs.forEach(input => {
+  inputs.forEach((input, index) => {
     const group = document.createElement('div');
     group.className = 'input-group';
     
@@ -518,10 +530,8 @@ function renderInputs(inputs) {
       if (input.type === 'textarea') {
         el = document.createElement('textarea');
         el.placeholder = input.placeholder || '';
-        el.addEventListener('input', function() {
-          this.style.height = 'auto';
-          this.style.height = Math.min(this.scrollHeight, 260) + 'px';
-        });
+        el.rows = 1;
+        el.addEventListener('input', () => autoGrow(el));
       } else {
         el = document.createElement('input');
         el.type = 'text';
@@ -566,9 +576,7 @@ function renderInputs(inputs) {
       // Acción al hacer clic en el botón de borrar
       clearBtn.addEventListener('click', function() {
         el.value = '';
-        if (input.type === 'textarea') {
-          el.style.height = 'auto';
-        }
+        if (input.type === 'textarea') autoGrow(el);
         clearBtn.classList.add('hidden');
         el.focus();
       });
@@ -599,10 +607,16 @@ function renderInputs(inputs) {
       el.required = true;
     }
     
-    if (wrapper) {
-      group.appendChild(wrapper);
+    const field = wrapper || el;
+    if (index === inputs.length - 1) {
+      // Último campo: el botón de enviar a su derecha, sin ocupar una fila propia
+      const row = document.createElement('div');
+      row.className = 'field-row';
+      row.appendChild(field);
+      row.appendChild(dom.submitBtn);
+      group.appendChild(row);
     } else {
-      group.appendChild(el);
+      group.appendChild(field);
     }
     
     dom.dynamicInputs.appendChild(group);
@@ -615,6 +629,7 @@ function renderInputs(inputs) {
   if (currentModule.deckType) {
     renderDeckSection(dom.dynamicInputs, currentModule.deckType);
   }
+  dom.dynamicInputs.querySelectorAll('textarea').forEach(autoGrow);
 }
 
 // Selector de variante de un grupo (Texto / Diálogo, Palabras / Frases)
@@ -873,7 +888,7 @@ async function executePrompt(apiKey, prompt, module, isCurrent, lessonTitle, sou
     // Contraer automáticamente la tarjeta de entrada para maximizar el espacio vertical
     const inputEl = dom.dynamicInputs.querySelector('textarea, input[type="text"]');
     const userText = inputEl ? inputEl.value.trim() : '';
-    setInputPanelCollapsed(true, userText);
+    setInputPanelCollapsed(true, userText || module.title);
 
   } catch (error) {
     if (!isCurrent()) return;

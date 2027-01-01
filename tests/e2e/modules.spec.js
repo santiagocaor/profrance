@@ -90,3 +90,40 @@ test.describe('Ventana baja del ordenador (1353x640)', () => {
     expect(Math.abs(nivel.y - tema.y)).toBeLessThan(4);
   });
 });
+
+test.describe('Formularios compactos', () => {
+  test('el cuadro de texto empieza con una línea y crece al escribir', async ({ app, page }) => {
+    await app.openModule('traductor');
+    const box = page.locator('#input_texto');
+    const h0 = (await box.boundingBox()).height;
+    expect(h0).toBeLessThan(56);
+    await box.fill('Una línea\notra\ny otra más\ny la cuarta');
+    const h1 = (await box.boundingBox()).height;
+    expect(h1).toBeGreaterThan(h0 + 40);
+    await page.click('#input_texto ~ .clear-input-btn');
+    expect((await box.boundingBox()).height).toBeLessThan(56);
+  });
+
+  for (const viewport of [{ width: 390, height: 844 }, { width: 1353, height: 640 }]) {
+    test(`el botón de enviar va junto al último campo (${viewport.width}px)`, async ({ app, page }) => {
+      await page.setViewportSize(viewport);
+      for (const [id, last] of [['traductor', '#input_texto'], ['lectura', '#input_longitud'], ['conjugador', '#input_tiempo']]) {
+        if (viewport.width < 769 && !(await page.locator('.sidebar.open').count())) await page.click('#mobile-menu-btn');
+        await app.openModule(id);
+        const btn = await page.locator('#submit-btn').boundingBox();
+        const field = await page.locator(last).boundingBox();
+        expect(Math.abs((btn.y + btn.height) - (field.y + field.height)), `${id}: misma fila`).toBeLessThan(6);
+        expect(btn.x).toBeGreaterThan(field.x + field.width - 1);
+      }
+    });
+  }
+
+  test('Lectura sin tema pide a la IA que sugiera uno', async ({ app, gemini, page }) => {
+    gemini.reply('### Texto\n\nBonjour.');
+    await app.openModule('lectura');
+    await page.click('#submit-btn');
+    await expect(page.locator('#output-content')).toContainText('Bonjour');
+    const body = gemini.calls.filter(c => c.method === 'POST').at(-1).body;
+    expect(body).toContain('Sugiéreme uno');
+  });
+});

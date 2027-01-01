@@ -7,7 +7,7 @@ export const correctorModule = {
   adaptsToLevel: true,
   description: 'Revisa y corrige tus textos en francés con explicaciones detalladas y audición.',
   inputs: [
-    { id: 'input_texto', label: 'Texto en Francés a corregir', type: 'textarea', placeholder: 'Escribe o pega aquí tu texto o párrafo en francés para que sea revisado y corregido...' }
+    { id: 'input_texto', label: 'Texto en francés a corregir', type: 'textarea', placeholder: 'Escribe o pega tu texto…' }
   ],
   generatePrompt: (data) => `Revisa exhaustivamente y corrige el siguiente texto escrito en francés por un alumno hispanohablante. Conserva su mensaje y su estilo: corrige los errores y cambia solo lo que suene poco natural, sin reescribirlo entero.
 

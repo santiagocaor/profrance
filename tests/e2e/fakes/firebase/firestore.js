@@ -52,12 +52,20 @@ function splitRef(ref) {
   return [ref.path.slice(0, i), ref.path.slice(i + 1)];
 }
 
+// Como en el SDK real, la vista local es el servidor más TODAS las escrituras pendientes:
+// si hay dos escrituras seguidas al mismo documento, la confirmación de la primera no debe
+// ocultar la segunda (antes se borraba su pendiente y la vista volvía un momento al valor viejo).
+let writeSeq = 0;
+const lastWrite = {};
+
 async function write(ref, data) {
   const [path, id] = splitRef(ref);
+  const seq = ++writeSeq;
+  lastWrite[ref.path] = seq;
   (fb.pending[path] ||= {})[id] = data;
   notify(path);
   await new Promise(r => setTimeout(r, WRITE_LATENCY_MS));
-  delete fb.pending[path][id];
+  if (lastWrite[ref.path] === seq) delete fb.pending[path][id];
   if (fb.rejectPaths.has(path)) {
     notify(path);
     throw new Error('permission-denied');

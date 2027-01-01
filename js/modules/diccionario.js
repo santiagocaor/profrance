@@ -10,7 +10,7 @@ export const diccionarioModule = {
   responseMimeType: 'application/json',
   adaptsToLevel: true,
   inputs: [
-    { id: 'input_palabra', label: 'Palabra en Francés', type: 'text', placeholder: 'Ej: boulot, allait, perdues...' }
+    { id: 'input_palabra', label: 'Palabra en francés', type: 'text', placeholder: 'Ej: boulot, allait, perdues...' }
   ],
   generatePrompt: (data) => `Eres un experto lingüista y desarrollador de diccionarios bilingües (Francés-Español). 
 Tu tarea es analizar la palabra en francés ingresada por el usuario y devolver información estructurada, útil, contextualizada y adaptada para hispanohablantes.

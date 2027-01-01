@@ -8,9 +8,9 @@ export const conjugadorModule = {
   inputs: [
     { 
       id: 'input_verbo', 
-      label: 'Verbo a conjugar (empieza a escribir y selecciona una coincidencia o escribe cualquier otro)', 
+      label: 'Verbo', 
       type: 'text', 
-      placeholder: 'Ej: être, avoir, aller, faire, vouloir, devoir, manger, partir, prendre...',
+      placeholder: 'Ej: être, aller, faire…',
       datalist: [
         "acheter", "adorer", "aider", "aimer", "aller", "amener", "appeler", "apporter", "apprendre", "arriver", "attendre", "avoir", 
         "boire", "bouger", "changer", "chanter", "chercher", "choisir", "commencer", "comprendre", "conduire", "connaître", "continuer", "courir", "coûter", "craindre", "créer", "croire", 
@@ -26,7 +26,7 @@ export const conjugadorModule = {
     },
     { 
       id: 'input_tiempo', 
-      label: 'Tiempo / Modo verbal', 
+      label: 'Tiempo verbal', 
       type: 'select', 
       options: [
         "Todos los tiempos esenciales (Resumen Completo)",

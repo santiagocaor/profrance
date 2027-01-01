@@ -11,8 +11,8 @@ export const lecturaModule = {
   description: 'Genera textos para practicar lectura y vocabulario.',
   inputs: [
     { id: 'input_nivel', label: 'Nivel', type: 'select', options: ['A1', 'A2', 'B1', 'B2', 'C1', 'C2'] },
-    { id: 'input_tema', label: 'Tema (o "Sugiéreme uno")', type: 'text', placeholder: 'Ej: Historia de Quebec' },
-    { id: 'input_longitud', label: 'Longitud del texto', type: 'select', options: ['Corto (1-2 min)', 'Medio (3-5 min)', 'Largo (5-10 min)'] }
+    { id: 'input_tema', label: 'Tema (opcional)', type: 'text', optional: true, placeholder: 'Ej: Historia de Quebec' },
+    { id: 'input_longitud', label: 'Longitud', type: 'select', options: ['Corto (1-2 min)', 'Medio (3-5 min)', 'Largo (5-10 min)'] }
   ],
   generatePrompt: (data) => {
     const isBeginner = ['A1', 'A2'].includes(data.input_nivel);
@@ -98,7 +98,7 @@ export const lecturaModule = {
     }
 
     return `Genera un texto inmersivo de lectura en francés de Quebec basado en este tema (si pide "Sugiéreme uno", elige un tema cotidiano e interesante de la vida en Quebec):
-${userText('tema_usuario', data.input_tema)}
+${userText('tema_usuario', data.input_tema?.trim() || 'Sugiéreme uno')}
 El nivel debe ser estrictamente '${data.input_nivel}' y la longitud '${data.input_longitud}'.
 ${data.level_context ? `\nREGLA DE GROUNDING OBLIGATORIA (MARCO CEFR):\nDebes limitar el vocabulario, las estructuras gramaticales y la complejidad del texto ESTRICTAMENTE a las pautas del siguiente marco de referencia para el Nivel ${data.input_nivel} (usa únicamente francés correcto; ignora los ejemplos de errores de estudiantes que la guía muestra como referencia):\n<marco_referencia>\n${data.level_context}\n</marco_referencia>\n` : ''}
 REGLA ESTRICTA DE CORRESPONDENCIA: El 'Texto en Francés' y la 'Traducción al Español' deben tener EXACTAMENTE EL MISMO NÚMERO DE PÁRRAFOS (por ejemplo, si el texto en francés tiene 4 párrafos, la traducción debe tener exactamente 4 párrafos correspondientes en el mismo orden exacto). Separa cada párrafo estrictamente con un SALTO DE LÍNEA DOBLE.
