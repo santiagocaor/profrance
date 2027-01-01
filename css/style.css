@@ -346,6 +346,13 @@ body {
   cursor: pointer;
 }
 
+.voice-hint {
+  margin: -0.5rem 0 0.9rem;
+  font-size: 0.78rem;
+  line-height: 1.35;
+  color: var(--text-secondary);
+}
+
 .voice-test-btn:hover {
   filter: brightness(0.96);
 }

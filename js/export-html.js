@@ -324,20 +324,15 @@ export function exportDirectHTML(lessonTitle, moduleTitle, contentHtml, triggerB
           utterance.voice = bestVoice;
           utterance.lang = bestVoice.lang;
         } else {
-          utterance.lang = 'fr-CA';
+          utterance.lang = 'fr-FR';
         }
         utterance.rate = currentAudioRate;
         window.speechSynthesis.speak(utterance);
       };
 
-      if (window.speechSynthesis.getVoices().length === 0) {
-        window.speechSynthesis.onvoiceschanged = () => {
-          playVoice();
-          window.speechSynthesis.onvoiceschanged = null;
-        };
-      } else {
-        playVoice();
-      }
+      // Sin esperar a «voiceschanged»: muchos móviles nunca lo envían y el audio no sonaba.
+      // Sin lista de voces, utterance.lang basta para que el sistema lea en francés.
+      playVoice();
     }
 
     document.querySelectorAll('.btn-speed').forEach(btn => {

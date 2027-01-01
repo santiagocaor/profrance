@@ -10,14 +10,17 @@ export const VOICE_KEY = 'frenchVoice';
  * Autocontenida: el HTML exportado la copia con toString().
  */
 export function pickFrenchVoice(voices, preferredName) {
-  const fr = (voices || []).filter(v => v && typeof v.lang === 'string' && v.lang.toLowerCase().startsWith('fr'));
+  // Algunos móviles dan el idioma como «fr_FR» o vacío (con «French»/«français» en el nombre)
+  const fr = (voices || []).filter(v => v && (
+    String(v.lang || '').toLowerCase().startsWith('fr') ||
+    (!v.lang && /french|fran[cç]ais/i.test(String(v.name || '')))));
   if (fr.length === 0) return null;
   if (preferredName) {
     const chosen = fr.find(v => v.name === preferredName);
     if (chosen) return chosen;
   }
   const score = (v) => {
-    const lang = v.lang.toLowerCase().replace('_', '-');
+    const lang = String(v.lang || '').toLowerCase().replace('_', '-');
     const natural = /natural|online|neural|premium|enhanced|google/i.test(v.name);
     let s = 0;
     if (natural) s += 10;
@@ -27,6 +30,13 @@ export function pickFrenchVoice(voices, preferredName) {
     return s;
   };
   return fr.reduce((best, v) => (score(v) > score(best) ? v : best), fr[0]);
+}
+
+/** Voces francesas de la lista (mismo criterio que pickFrenchVoice) */
+export function frenchVoices(voices) {
+  return (voices || []).filter(v => v && (
+    String(v.lang || '').toLowerCase().startsWith('fr') ||
+    (!v.lang && /french|fran[cç]ais/i.test(String(v.name || '')))));
 }
 
 export function getPreferredVoiceName() {
@@ -43,7 +53,7 @@ export function setPreferredVoiceName(name) {
 const REGIONS = { CA: 'Quebec / Canadá', FR: 'Francia', BE: 'Bélgica', CH: 'Suiza' };
 
 export function voiceRegion(voice) {
-  const code = (voice.lang.split(/[-_]/)[1] || 'FR').toUpperCase();
+  const code = (String(voice.lang || '').split(/[-_]/)[1] || 'FR').toUpperCase();
   return REGIONS[code] || code;
 }
 
