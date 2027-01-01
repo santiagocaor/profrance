@@ -16,7 +16,7 @@ function fakeVoices(voices) {
   window.__spoken = [];
   window.SpeechSynthesisUtterance = class { constructor(text) { this.text = text; } };
   window.speechSynthesis.getVoices = () => voices;
-  window.speechSynthesis.speak = (u) => window.__spoken.push({ text: u.text, voice: u.voice && u.voice.name });
+  window.speechSynthesis.speak = (u) => window.__spoken.push({ text: u.text, voice: u.voice && u.voice.name, lang: u.lang });
   window.speechSynthesis.dispatchEvent(new Event('voiceschanged'));
 }
 
@@ -44,7 +44,7 @@ test.describe('Voz en francés (Ajustes)', () => {
     gemini.reply('### Traducción\n<span class="fr-click">Bonjour tout le monde</span>');
     await app.generate('traductor', 'input_texto', 'hola');
     await page.locator('.fr-sentence-play').first().click();
-    await expect.poll(() => page.evaluate(() => window.__spoken.at(-1))).toEqual({ text: 'Bonjour tout le monde', voice: 'Microsoft Antoine Online (Natural) - French (Canada)' });
+    await expect.poll(() => page.evaluate(() => window.__spoken.at(-1))).toMatchObject({ text: 'Bonjour tout le monde', voice: 'Microsoft Antoine Online (Natural) - French (Canada)' });
 
     // El HTML exportado lleva la misma voz
     const [download] = await Promise.all([page.waitForEvent('download'), app.clickButton('export-html-btn')]);
@@ -64,5 +64,27 @@ test.describe('Voz en francés (Ajustes)', () => {
     await expect(select.locator('option').first()).toHaveText('Automática: Google français');
     await page.locator('#voice-test-btn').click();
     await expect.poll(() => page.evaluate(() => window.__spoken.at(-1).voice)).toBe('Google français');
+  });
+
+  test('sin lista de voces (Edge en el móvil): avisa y lee igual en francés al momento', async ({ app, page }) => {
+    await page.evaluate(fakeVoices, []);
+    const select = page.locator('#voice-select');
+    await expect(select.locator('option')).toHaveText(['Voz francesa del sistema']);
+    await expect(page.locator('#voice-hint')).toContainText('no deja elegir voz');
+    await page.locator('#voice-test-btn').click();
+    // Suena sin esperar un «voiceschanged» que en el móvil nunca llega
+    await expect.poll(() => page.evaluate(() => window.__spoken.length)).toBe(1);
+    expect(await page.evaluate(() => window.__spoken[0].lang)).toBe('fr-FR');
+  });
+
+  test('entiende idiomas como «fr_CA» y avisa si solo hay voces básicas', async ({ app, page }) => {
+    await page.evaluate(fakeVoices, [
+      { lang: 'fr_FR', name: 'Voz A' },
+      { lang: 'fr_CA', name: 'Voz B' },
+    ]);
+    const select = page.locator('#voice-select');
+    await expect(select.locator('option').first()).toHaveText('Automática: Voz B');
+    await expect(select.locator('optgroup').first()).toHaveAttribute('label', 'Quebec / Canadá');
+    await expect(page.locator('#voice-hint')).toContainText('Solo hay voces básicas');
   });
 });

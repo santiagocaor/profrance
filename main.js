@@ -6,7 +6,7 @@ import { showButtonFeedback } from './js/ui.js';
 import { LESSONS_KEY, DICT_KEY, FLASHCARDS_KEY, getSavedFlashcards, setSavedFlashcards, uploadFlashcard, getSavedLessons, getSavedDictionaryWords, setSavedDictionaryWords, getSyncedIds, setSyncedIds, adoptLocalDataFor, releaseLocalData, reconcileWithCloud, isValidDocId, makeDictionaryId, uploadLesson, uploadDictionaryWord } from './js/storage.js';
 import { getModuleTitle, resolveLessonModuleId, lessonFolderName } from './js/lesson-modules.js';
 import { setAudioRate, speakText } from './js/audio.js';
-import { pickFrenchVoice, getPreferredVoiceName, setPreferredVoiceName, voiceLabel, voiceRegion } from './js/voices.js';
+import { pickFrenchVoice, frenchVoices, getPreferredVoiceName, setPreferredVoiceName, voiceLabel, voiceRegion } from './js/voices.js';
 import { cleanDictText, renderDiccionarioHTML } from './js/render/diccionario.js';
 import { renderLecturaLayout } from './js/render/lectura.js';
 import { withOriginalText, highlightCorrections } from './js/render/corrector.js';
@@ -216,7 +216,7 @@ const VOICE_SAMPLE = 'Bonjour! Aujourd’hui, on pratique le français ensemble,
 function fillVoiceSelect() {
   const select = document.getElementById('voice-select');
   if (!select || !window.speechSynthesis) return;
-  const voices = window.speechSynthesis.getVoices().filter(v => v.lang && v.lang.toLowerCase().startsWith('fr'));
+  const voices = frenchVoices(window.speechSynthesis.getVoices());
   const saved = getPreferredVoiceName();
   const auto = pickFrenchVoice(voices, '');
   select.replaceChildren();
@@ -224,11 +224,25 @@ function fillVoiceSelect() {
   autoOpt.value = '';
   autoOpt.textContent = auto ? `Automática: ${voiceLabel(auto).replace(' · natural', '')}` : 'Automática (la mejor que haya)';
   select.append(autoOpt);
-  if (voices.length === 0) {
-    autoOpt.textContent = 'Este navegador no tiene voces en francés';
-    return;
-  }
   const isNatural = (v) => /natural|online|neural|premium|enhanced/i.test(v.name);
+  const hint = document.getElementById('voice-hint');
+  const isPhone = /Android|iPhone|iPad/i.test(navigator.userAgent);
+  let hintText = '';
+  if (voices.length === 0) {
+    autoOpt.textContent = 'Voz francesa del sistema';
+    hintText = isPhone
+      ? 'Este navegador no deja elegir voz: lee con la voz en francés del teléfono. Si no suena en francés, instálala: Android, Ajustes › Idioma › Texto a voz; iPhone, Ajustes › Accesibilidad › Contenido leído › Voces.'
+      : 'Este navegador no deja elegir voz: lee con la voz en francés del sistema. Microsoft Edge trae voces naturales.';
+  } else if (!voices.some(isNatural)) {
+    hintText = isPhone
+      ? 'Solo hay voces básicas. Para una más natural, descarga una voz francesa de calidad alta en los ajustes de texto a voz del teléfono.'
+      : 'Solo hay voces básicas en este navegador. Microsoft Edge en Windows trae voces naturales (las que dicen «natural»).';
+  }
+  if (hint) {
+    hint.textContent = hintText;
+    hint.hidden = !hintText;
+  }
+  if (voices.length === 0) return;
   const groups = new Map();
   for (const v of voices) {
     const region = voiceRegion(v);
@@ -269,6 +283,9 @@ function setupVoiceSelect() {
   }
   fillVoiceSelect();
   window.speechSynthesis.addEventListener('voiceschanged', fillVoiceSelect);
+  // Algunos móviles solo dan la lista cuando se les vuelve a pedir: se reintenta al tocar el menú
+  select.addEventListener('pointerdown', () => { if (select.options.length <= 1) fillVoiceSelect(); });
+  select.addEventListener('focus', () => { if (select.options.length <= 1) fillVoiceSelect(); });
   select.addEventListener('change', () => {
     setPreferredVoiceName(select.value);
     speakText(VOICE_SAMPLE);
