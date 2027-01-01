@@ -2151,6 +2151,27 @@ dom.outputContent.addEventListener('click', (e) => {
 });
 
 // --- INTERACTIVE CHAT ENGINE ---
+
+// Respuesta de la IA en el chat. Si empieza por "[CORRECCIÓN: …]", ese párrafo se muestra en un
+// recuadro rojo suave con el título "Corrección", separado del diálogo en francés.
+function renderChatAiHtml(text) {
+    const html = sanitizeHtml(processFrenchText(marked.parse(preprocessMarkdown(text))));
+    const box = document.createElement('div');
+    box.innerHTML = html;
+    const first = box.firstElementChild;
+    if (first && first.tagName === 'P' && /^\s*\[\s*CORRECCI[OÓ]N\s*:?/i.test(first.textContent)) {
+        first.innerHTML = first.innerHTML
+            .replace(/^\s*\[\s*CORRECCI[OÓ]N\s*:?\s*/i, '')
+            .replace(/\]\s*$/, '');
+        first.classList.add('chat-correction');
+        const title = document.createElement('span');
+        title.className = 'chat-correction-title';
+        title.innerHTML = '<span class="material-symbols-outlined" aria-hidden="true">error</span> Corrección';
+        first.prepend(title);
+    }
+    return box.innerHTML;
+}
+
 function renderChatInterface(apiKey) {
     dom.saveBtn.classList.add('hidden'); // Desactivar botón guardar mientras chatea
     dom.copyBtn.classList.add('hidden');
@@ -2186,7 +2207,7 @@ function renderChatInterface(apiKey) {
         bubble.className = `chat-bubble ${msg.role.toLowerCase()}`;
         
         if (msg.role === 'AI') {
-            bubble.innerHTML = sanitizeHtml(processFrenchText(marked.parse(preprocessMarkdown(msg.text))));
+            bubble.innerHTML = renderChatAiHtml(msg.text);
         } else {
             bubble.textContent = msg.text;
         }
@@ -2265,7 +2286,7 @@ Por favor responde a mi último mensaje en francés de Quebec continuando el di�
         
         const aiBubble = document.createElement('div');
         aiBubble.className = 'chat-bubble ai';
-        aiBubble.innerHTML = sanitizeHtml(processFrenchText(marked.parse(preprocessMarkdown(responseText))));
+        aiBubble.innerHTML = renderChatAiHtml(responseText);
         box.appendChild(aiBubble);
         box.scrollTop = box.scrollHeight;
         

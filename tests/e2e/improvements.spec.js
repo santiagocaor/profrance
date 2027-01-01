@@ -93,6 +93,20 @@ test.describe('Simulador de Conversación', () => {
     await expect.poll(async () => (await app.lessons()).map(l => [l.moduleId, l.title])).toEqual([['chat', 'Charla: Café']]);
   });
 
+  test('la corrección de la IA sale en un recuadro aparte, sin los corchetes', async ({ app, gemini, page }) => {
+    gemini.reply('Salut !');
+    await app.generate('chat', 'input_tema', 'Café');
+    gemini.reply("[CORRECCIÓN:\nSe dice «j'aime» y no «je aime».]\n\n<span class=\"fr-click\">Moi aussi !</span>");
+    await page.fill('#chat-user-input', 'Oui, je aime le café');
+    await page.click('#chat-send-btn');
+    const correction = page.locator('.chat-bubble.ai').last().locator('.chat-correction');
+    await expect(correction).toContainText('Corrección');
+    await expect(correction).toContainText("Se dice «j'aime» y no «je aime».");
+    await expect(correction).not.toContainText('[');
+    await expect(correction).not.toContainText(']');
+    await expect(page.locator('.chat-bubble.ai').last().locator('.fr-word').first()).toHaveText('Moi');
+  });
+
   test('si falla el resumen, la charla sigue abierta', async ({ app, gemini, page }) => {
     gemini.reply('Salut !');
     await app.generate('chat', 'input_tema', 'Café');

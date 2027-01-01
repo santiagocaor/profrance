@@ -20,7 +20,8 @@
   --md-sys-color-error-container: #F9DEDC;
   --md-sys-color-on-error-container: #410E0B;
   
-  --md-sys-color-background: #FEF7FF;
+  /* Fondo lila algo más marcado para que las tarjetas blancas se distingan */
+  --md-sys-color-background: #F3EDF7;
   --md-sys-color-on-background: #1D1B20;
   
   --md-sys-color-surface: #FEF7FF;
@@ -39,8 +40,8 @@
   
   /* Legacy variables mapped to M3 */
   --bg-color: var(--md-sys-color-background);
-  --sidebar-bg: var(--md-sys-color-surface-container-low);
-  --panel-bg: var(--md-sys-color-surface);
+  --sidebar-bg: #FFFFFF;
+  --panel-bg: #FFFFFF;
   --text-primary: var(--md-sys-color-on-surface);
   --text-secondary: var(--md-sys-color-on-surface-variant);
   --accent-color: var(--md-sys-color-primary);
@@ -49,6 +50,18 @@
   --border-color: var(--md-sys-color-outline-variant);
   --bg-hover: var(--md-sys-color-surface-container-highest);
   --success: #C4EED0;
+
+  /* Colores con significado, iguales en todas las secciones:
+     verde = correcto, rojo = error o corrección, azul = nota de Quebec */
+  --ok: #1B7F3B;
+  --ok-container: #D9F2E0;
+  --on-ok-container: #0F3D1E;
+  --wrong: #B3261E;
+  --wrong-container: #FCE8E6;
+  --on-wrong-container: #5C120D;
+  --quebec: #1F5FBF;
+  --quebec-container: #E6EEFB;
+  --on-quebec-container: #0B2F66;
   --error: var(--md-sys-color-error-container);
   --error-text: var(--md-sys-color-on-error-container);
   
@@ -89,6 +102,14 @@
     'wght' 400,
     'GRAD' 0,
     'opsz' 24;
+}
+
+/* Los botones y campos no heredan la letra por defecto (el menú salía en Arial) */
+button,
+input,
+select,
+textarea {
+  font-family: inherit;
 }
 
 body {
@@ -554,8 +575,8 @@ body {
   padding: 0;
   align-self: flex-end;
   margin-top: 0;
-  background-color: var(--md-sys-color-primary-container);
-  color: var(--md-sys-color-on-primary-container);
+  background-color: var(--md-sys-color-primary);
+  color: var(--md-sys-color-on-primary);
   box-shadow: var(--elevation-1);
   transition: transform 0.2s cubic-bezier(0.2, 0, 0, 1), background-color 0.2s, box-shadow 0.2s;
 }
@@ -566,7 +587,7 @@ body {
 }
 
 #submit-btn:hover {
-  background-color: var(--md-sys-color-primary);
+  background-color: var(--accent-hover);
   color: var(--md-sys-color-on-primary);
   transform: scale(1.05);
   box-shadow: var(--elevation-2);
@@ -787,6 +808,51 @@ body {
 
 .markdown-body strong {
   font-weight: 700;
+}
+
+/* Nota de Quebec: recuadro azul, igual en todas las secciones */
+.quebec-note,
+.markdown-body p:has(> .quebec-note-title),
+.markdown-body li:has(> .quebec-note-title) {
+  background-color: var(--quebec-container);
+  color: var(--on-quebec-container);
+  border-left: 4px solid var(--quebec);
+  border-radius: 0 16px 16px 0;
+  padding: 0.75rem 1rem;
+  list-style: none;
+}
+
+.quebec-note p,
+.markdown-body p:has(> .quebec-note-title) em,
+.markdown-body li:has(> .quebec-note-title) em {
+  color: inherit;
+}
+
+/* Corrección del Simulador de Conversación: recuadro rojo suave */
+.chat-correction {
+  background-color: var(--wrong-container);
+  color: var(--on-wrong-container);
+  border-left: 4px solid var(--wrong);
+  border-radius: 0 12px 12px 0;
+  padding: 0.6rem 0.8rem;
+  margin-bottom: 0.75rem;
+}
+
+.chat-correction-title {
+  display: flex;
+  align-items: center;
+  gap: 0.3rem;
+  color: var(--wrong);
+  font-weight: 700;
+  font-size: 0.9rem;
+}
+
+.chat-correction-title .material-symbols-outlined {
+  font-size: 1.1rem;
+}
+
+.chat-correction em {
+  color: inherit;
 }
 
 .markdown-body blockquote {
@@ -1378,20 +1444,20 @@ body {
 
 /* Corrector de Textos: palabras que cambiaron respecto al texto del estudiante */
 .fr-word.fr-corrected {
-  background-color: #bbf7d0;
-  color: #14532d;
-  text-decoration: underline 2px #16a34a;
+  background-color: var(--ok-container);
+  color: var(--on-ok-container);
+  text-decoration: underline 2px var(--ok);
   text-underline-offset: 3px;
 }
 
 .fr-word.fr-corrected:hover {
-  background-color: #86efac;
+  background-color: #BFE8CB;
 }
 
 .correction-swatch {
-  background-color: #bbf7d0;
-  color: #14532d;
-  text-decoration: underline 2px #16a34a;
+  background-color: var(--ok-container);
+  color: var(--on-ok-container);
+  text-decoration: underline 2px var(--ok);
   text-underline-offset: 3px;
   padding: 0.1rem 0.35rem;
   border-radius: 8px;
@@ -1520,7 +1586,7 @@ body {
 }
 
 .quebec-note-title {
-  color: var(--text-primary);
+  color: var(--quebec);
   font-weight: 700;
   display: inline-flex;
   align-items: center;
@@ -1538,7 +1604,7 @@ body {
 .analizador-nivel-badge {
   background: var(--bg-hover);
   border: 1px solid var(--border-color);
-  border-left: 5px solid #3b82f6;
+  border-left: 5px solid var(--md-sys-color-primary);
   border-radius: var(--radius);
   padding: 1.25rem 1.5rem;
   margin-bottom: 1.5rem;
@@ -1561,7 +1627,7 @@ body {
 }
 
 .nivel-badge-body strong {
-  color: #1d4ed8;
+  color: var(--md-sys-color-primary);
   font-size: 1.1rem;
 }
 

@@ -164,7 +164,7 @@ export function renderDiccionarioHTML(data) {
     const difReg = cleanDictText(data.diferencias_regionales);
     if (difReg && difReg.toLowerCase() !== 'uso estándar' && difReg.toLowerCase() !== 'n/a') {
         html += `<h3><span class="material-symbols-outlined" style="vertical-align: middle;">public</span> Diferencias Regionales</h3>
-        <div style="margin-bottom: 15px; padding: 5px 0;">
+        <div class="quebec-note" style="margin-bottom: 15px;">
             <p style="margin: 0; font-size: 1.05rem;">${escapeHtml(difReg)}</p>
         </div>`;
     }
