@@ -324,7 +324,7 @@ export function exportDirectHTML(lessonTitle, moduleTitle, contentHtml, triggerB
           utterance.voice = bestVoice;
           utterance.lang = bestVoice.lang;
         } else {
-          utterance.lang = 'fr-FR';
+          utterance.lang = 'fr-CA';
         }
         utterance.rate = currentAudioRate;
         window.speechSynthesis.speak(utterance);

@@ -74,7 +74,7 @@ test.describe('Voz en francés (Ajustes)', () => {
     await page.locator('#voice-test-btn').click();
     // Suena sin esperar un «voiceschanged» que en el móvil nunca llega
     await expect.poll(() => page.evaluate(() => window.__spoken.length)).toBe(1);
-    expect(await page.evaluate(() => window.__spoken[0].lang)).toBe('fr-FR');
+    expect(await page.evaluate(() => window.__spoken[0].lang)).toBe('fr-CA');
   });
 
   test('entiende idiomas como «fr_CA» y avisa si solo hay voces básicas', async ({ app, page }) => {
