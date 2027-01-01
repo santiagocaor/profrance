@@ -12,7 +12,14 @@ PRIORIDAD: Las instrucciones específicas de cada módulo (estructura, longitud,
 - Precisión: no inventes palabras, reglas ni usos. Si algo es ambiguo o depende del contexto, dilo en una línea.
 - Formato: conciso por defecto, en Markdown limpio (títulos '###', '---', negritas '**' y viñetas '*') para leer rápido en el móvil. Nunca uses comillas invertidas (\`) para marcar francés: usa <span class="fr-click">...</span>.`;
 
-const MODELS = ['gemini-2.5-flash', 'gemini-2.5-pro', 'gemini-2.0-flash'];
+// Google retira modelos con el tiempo (2.0 Flash, y 2.5 Flash/Pro el 1 de diciembre de 2026).
+// Se usan primero los alias "-latest", que Google mantiene apuntando al modelo Flash vigente;
+// si ninguno existe para la API Key, se consulta la lista de modelos disponibles (discoverModels).
+const MODELS = ['gemini-flash-latest', 'gemini-flash-lite-latest', 'gemini-2.5-flash-lite'];
+// Último modelo que respondió bien: se prueba primero en las siguientes peticiones
+const PREFERRED_MODEL_KEY = 'geminiPreferredModel';
+const MODEL_NAME_RE = /^[a-z0-9][a-z0-9.-]{0,80}$/;
+const MAX_DISCOVERED_MODELS = 2;
 const API_BASE = 'https://generativelanguage.googleapis.com/v1beta';
 const REQUEST_TIMEOUT_MS = 60000;
 
@@ -65,8 +72,23 @@ export async function geminiFetch(apiKey, path, options = {}, timeoutMs = REQUES
   }
 }
 
+// Mensaje para el usuario: se explican en español los errores más comunes de la API Key
 function errorMessageFrom(result) {
-  return result.data?.error?.message || `Error HTTP ${result.status} en la solicitud a Gemini`;
+  const original = result.data?.error?.message || `Error HTTP ${result.status} en la solicitud a Gemini`;
+  const reasons = (result.data?.error?.details || []).map(d => d?.reason).filter(Boolean);
+  if (reasons.includes('API_KEY_INVALID') || /api key not valid/i.test(original)) {
+    return 'Tu API Key de Gemini no es válida. Cópiala de nuevo desde Google AI Studio y pégala en la barra lateral.';
+  }
+  if (reasons.includes('API_KEY_HTTP_REFERRER_BLOCKED') || /referer|referrer/i.test(original)) {
+    return 'Tu API Key de Gemini tiene restricciones que bloquean esta web. En Google Cloud, añade santiagocaor.github.io/* a los sitios web permitidos de la clave.';
+  }
+  if (reasons.includes('API_KEY_SERVICE_BLOCKED') || (result.status === 403 && /generativelanguage|has not been used|disabled/i.test(original))) {
+    return 'Tu API Key no tiene permiso para usar la API de Gemini (Generative Language API). Revisa las restricciones de la clave o crea una nueva en Google AI Studio.';
+  }
+  if (result.status === 429) {
+    return `Se alcanzó el límite de uso de Gemini para tu API Key. Espera un minuto e inténtalo de nuevo. (${original})`;
+  }
+  return original;
 }
 
 async function requestModel(apiKey, model, prompt, { responseMimeType } = {}) {
@@ -131,17 +153,99 @@ export async function generateContent(apiKey, prompt, options = {}) {
     throw new Error('Por favor, ingresa tu API Key de Gemini en la barra lateral.');
   }
 
+  const tried = new Set();
   let lastError = null;
-  for (const model of MODELS) {
-    try {
-      return await requestModel(apiKey, model, prompt, options);
-    } catch (error) {
-      if (!(error instanceof GeminiError) || !error.retryable) throw error;
-      console.warn(`Fallo recuperable en ${model}: ${error.message}. Probando siguiente modelo...`);
-      lastError = error;
+  let allNotFound = true;
+
+  const tryModels = async (models) => {
+    for (const model of models) {
+      if (tried.has(model)) continue;
+      tried.add(model);
+      try {
+        const text = await requestModel(apiKey, model, prompt, options);
+        rememberModel(model);
+        return text;
+      } catch (error) {
+        // Un modelo recordado que ya no responde deja de probarse primero
+        if (error instanceof GeminiError && error.status && model === preferredModel()) forgetModel();
+        if (!(error instanceof GeminiError) || !error.retryable) throw error;
+        console.warn(`Fallo recuperable en ${model}: ${error.message}. Probando siguiente modelo...`);
+        lastError = error;
+        if (error.status !== 404) allNotFound = false;
+      }
     }
+    return null;
+  };
+
+  const preferred = preferredModel();
+  const text = await tryModels(preferred ? [preferred, ...MODELS] : MODELS);
+  if (text !== null) return text;
+
+  // Ninguno de los modelos conocidos existe ya para esta API Key: usar los que ofrece Google ahora
+  if (allNotFound) {
+    const discovered = await discoverModels(apiKey);
+    const found = await tryModels(discovered.filter(m => !tried.has(m)).slice(0, MAX_DISCOVERED_MODELS));
+    if (found !== null) return found;
   }
 
   // Si todos los modelos fallaron
   throw lastError || new Error('Límite de cuota temporal alcanzado en todos los modelos. Por favor espera 10 segundos e inténtalo nuevamente.');
+}
+
+function preferredModel() {
+  try {
+    const model = localStorage.getItem(PREFERRED_MODEL_KEY);
+    return model && MODEL_NAME_RE.test(model) ? model : null;
+  } catch (_) {
+    return null;
+  }
+}
+
+function rememberModel(model) {
+  try { localStorage.setItem(PREFERRED_MODEL_KEY, model); } catch (_) { /* almacenamiento no disponible */ }
+}
+
+function forgetModel() {
+  try { localStorage.removeItem(PREFERRED_MODEL_KEY); } catch (_) { /* almacenamiento no disponible */ }
+}
+
+// Orden de preferencia de un modelo de la lista de Google: Flash de la versión más reciente,
+// luego Flash-Lite y por último Pro (más lento y con menos cuota gratuita). Los modelos
+// experimentales, de vista previa, de audio, imagen o embeddings no se usan.
+const STABLE_MODEL_RE = /^gemini-(\d+(?:\.\d+)?)-(flash|pro)(-lite)?$/;
+const LATEST_ALIAS_RE = /^gemini-(flash|flash-lite|pro)-latest$/;
+
+export function rankModels(names) {
+  const family = (kind, lite) => (kind === 'flash' ? (lite ? 1 : 0) : 2);
+  const ranked = [];
+  for (const name of names) {
+    const stable = STABLE_MODEL_RE.exec(name);
+    if (stable) {
+      ranked.push({ name, family: family(stable[2], Boolean(stable[3])), version: parseFloat(stable[1]) });
+      continue;
+    }
+    const alias = LATEST_ALIAS_RE.exec(name);
+    if (alias) {
+      // Un alias "-latest" va justo detrás de la versión estable más reciente de su familia
+      ranked.push({ name, family: alias[1] === 'flash' ? 0 : alias[1] === 'flash-lite' ? 1 : 2, version: -1 });
+    }
+  }
+  ranked.sort((a, b) => a.family - b.family || b.version - a.version);
+  return ranked.map(m => m.name);
+}
+
+// Lista los modelos que la API Key puede usar para generar texto, en orden de preferencia
+async function discoverModels(apiKey) {
+  try {
+    const result = await geminiFetch(apiKey, 'models?pageSize=200', {}, 15000);
+    if (!result.ok || !Array.isArray(result.data?.models)) return [];
+    const names = result.data.models
+      .filter(m => Array.isArray(m?.supportedGenerationMethods) && m.supportedGenerationMethods.includes('generateContent'))
+      .map(m => String(m.name || '').replace(/^models\//, ''))
+      .filter(name => MODEL_NAME_RE.test(name));
+    return rankModels(names);
+  } catch (error) {
+    console.warn('No se pudo obtener la lista de modelos de Gemini:', error);
+    return [];
+  }
 }

@@ -30,12 +30,14 @@ const CONTENT_TYPES = {
  * - delayMs: retraso antes de responder
  * - calls: peticiones recibidas { method, url, headers, body }
  * - models: lo que devuelve GET /v1beta/models
+ * - retired: modelos que responden 404 (retirados); los demás responden según el modo
  */
 function createGeminiMock() {
   const mock = {
     calls: [],
     delayMs: 0,
     models: [],
+    retired: [],
     _text: '',
     _mode: { type: 'ok' },
     reply(text) { this._text = text; this._mode = { type: 'ok' }; },
@@ -52,6 +54,10 @@ function createGeminiMock() {
         return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ models: this.models }) });
       }
       const mode = this._mode;
+      const model = /\/models\/([^/:]+):generateContent/.exec(req.url())?.[1];
+      if (this.retired.includes(model)) {
+        return route.fulfill({ status: 404, contentType: 'application/json', body: JSON.stringify({ error: { message: `models/${model} is not found for API version v1beta` } }) });
+      }
       if (mode.type === 'hang') return;
       if (mode.type === 'fail') {
         return route.fulfill({ status: mode.status, contentType: 'application/json', body: JSON.stringify({ error: { message: mode.message } }) });

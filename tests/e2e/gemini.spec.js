@@ -25,6 +25,19 @@ test.describe('Cliente de Gemini', () => {
     await expect(app.output()).toContainText('gato');
   });
 
+  test('una API Key no válida se explica en español', async ({ app, gemini }) => {
+    gemini.fail(400, 'API key not valid. Please pass a valid API key.');
+    await app.generate('traductor', 'input_texto', 'hola');
+    await expect(app.output()).toContainText('Tu API Key de Gemini no es válida');
+    expect(gemini.calls).toHaveLength(1);
+  });
+
+  test('una API Key restringida a otros sitios se explica en español', async ({ app, gemini }) => {
+    gemini.fail(403, 'Requests from referer http://app.test/ are blocked.');
+    await app.generate('traductor', 'input_texto', 'hola');
+    await expect(app.output()).toContainText('santiagocaor.github.io/*');
+  });
+
   test('un 400 se informa sin probar otros modelos', async ({ app, gemini }) => {
     gemini.fail(400, 'User location is not supported');
     await app.generate('traductor', 'input_texto', 'hola');
@@ -58,11 +71,47 @@ test.describe('Cliente de Gemini', () => {
     await app.generate('traductor', 'input_texto', 'hola');
 
     await expect(app.output()).toContainText('gemini-test-model');
-    expect(gemini.calls).toHaveLength(4);
-    const listCall = gemini.calls[3];
-    expect(listCall.method).toBe('GET');
-    expect(listCall.url).toMatch(/\/v1beta\/models$/);
-    expect(listCall.headers['x-goog-api-key']).toBe(API_KEY);
+    // 3 modelos conocidos + consulta de modelos disponibles (ninguno apto) + lista para el mensaje
+    expect(gemini.calls).toHaveLength(5);
+    for (const listCall of gemini.calls.slice(3)) {
+      expect(listCall.method).toBe('GET');
+      expect(listCall.url).toMatch(/\/v1beta\/models(\?pageSize=200)?$/);
+      expect(listCall.headers['x-goog-api-key']).toBe(API_KEY);
+    }
+  });
+
+  test('si los modelos conocidos se retiran, usa el Flash más reciente disponible y lo recuerda', async ({ app, gemini, page }) => {
+    gemini.retired = ['gemini-flash-latest', 'gemini-flash-lite-latest', 'gemini-2.5-flash-lite'];
+    gemini.models = [
+      { name: 'models/gemini-3.5-pro', supportedGenerationMethods: ['generateContent'] },
+      { name: 'models/gemini-embedding-001', supportedGenerationMethods: ['embedContent'] },
+      { name: 'models/gemini-9.1-flash-preview', supportedGenerationMethods: ['generateContent'] },
+      { name: 'models/gemini-3.8-flash', supportedGenerationMethods: ['generateContent'] },
+      { name: 'models/gemini-3.5-flash-lite', supportedGenerationMethods: ['generateContent'] }
+    ];
+    gemini.reply('### Traducción\n<span class="fr-click">Salut</span>');
+    await app.generate('traductor', 'input_texto', 'hola');
+
+    await expect(app.output()).toContainText('Salut');
+    const posts = gemini.calls.filter(c => c.method === 'POST').map(c => /models\/([^:]+):/.exec(c.url)[1]);
+    expect(posts).toEqual(['gemini-flash-latest', 'gemini-flash-lite-latest', 'gemini-2.5-flash-lite', 'gemini-3.8-flash']);
+
+    // La siguiente petición va directa al modelo que funcionó
+    gemini.calls.length = 0;
+    await app.generate('traductor', 'input_texto', 'adiós');
+    expect(gemini.calls.map(c => /models\/([^:]+):/.exec(c.url)?.[1])).toEqual(['gemini-3.8-flash']);
+    expect(await page.evaluate(() => localStorage.getItem('geminiPreferredModel'))).toBe('gemini-3.8-flash');
+  });
+
+  test('un modelo recordado que deja de existir se olvida y se vuelve a los conocidos', async ({ app, gemini, page }) => {
+    await page.evaluate(() => localStorage.setItem('geminiPreferredModel', 'gemini-3.8-flash'));
+    gemini.retired = ['gemini-3.8-flash'];
+    gemini.reply('### Traducción\n<span class="fr-click">Salut</span>');
+    await app.generate('traductor', 'input_texto', 'hola');
+
+    await expect(app.output()).toContainText('Salut');
+    expect(gemini.calls.map(c => /models\/([^:]+):/.exec(c.url)?.[1])).toEqual(['gemini-3.8-flash', 'gemini-flash-latest']);
+    expect(await page.evaluate(() => localStorage.getItem('geminiPreferredModel'))).toBe('gemini-flash-latest');
   });
 
   test.describe('tiempo máximo', () => {
