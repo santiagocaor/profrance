@@ -25,7 +25,7 @@ export function speakText(text, customRate = null) {
             utterance.voice = bestVoice;
             utterance.lang = bestVoice.lang;
         } else {
-            utterance.lang = 'fr-FR'; // sin lista de voces: el sistema elige su voz francesa
+            utterance.lang = 'fr-CA'; // sin lista de voces (Edge en Android): el sistema elige su voz francesa
         }
 
         utterance.rate = rate;
