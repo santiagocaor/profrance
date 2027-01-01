@@ -6,6 +6,7 @@ import { showButtonFeedback } from './js/ui.js';
 import { LESSONS_KEY, DICT_KEY, FLASHCARDS_KEY, getSavedFlashcards, setSavedFlashcards, uploadFlashcard, getSavedLessons, getSavedDictionaryWords, setSavedDictionaryWords, getSyncedIds, setSyncedIds, adoptLocalDataFor, releaseLocalData, reconcileWithCloud, isValidDocId, makeDictionaryId, uploadLesson, uploadDictionaryWord } from './js/storage.js';
 import { getModuleTitle, resolveLessonModuleId, lessonFolderName } from './js/lesson-modules.js';
 import { setAudioRate, speakText } from './js/audio.js';
+import { pickFrenchVoice, getPreferredVoiceName, setPreferredVoiceName, voiceLabel, voiceRegion } from './js/voices.js';
 import { cleanDictText, renderDiccionarioHTML } from './js/render/diccionario.js';
 import { renderLecturaLayout } from './js/render/lectura.js';
 import { withOriginalText, highlightCorrections } from './js/render/corrector.js';
@@ -208,6 +209,73 @@ function setupSettingsToggle() {
   updateSettingsSummary();
 }
 
+// Selector de voz en Ajustes: lista las voces francesas de este navegador (las naturales de
+// Quebec primero) y recuerda la elegida solo aquí, porque cada navegador tiene otras voces.
+const VOICE_SAMPLE = 'Bonjour! Aujourd’hui, on pratique le français ensemble, tranquillement.';
+
+function fillVoiceSelect() {
+  const select = document.getElementById('voice-select');
+  if (!select || !window.speechSynthesis) return;
+  const voices = window.speechSynthesis.getVoices().filter(v => v.lang && v.lang.toLowerCase().startsWith('fr'));
+  const saved = getPreferredVoiceName();
+  const auto = pickFrenchVoice(voices, '');
+  select.replaceChildren();
+  const autoOpt = document.createElement('option');
+  autoOpt.value = '';
+  autoOpt.textContent = auto ? `Automática: ${voiceLabel(auto).replace(' · natural', '')}` : 'Automática (la mejor que haya)';
+  select.append(autoOpt);
+  if (voices.length === 0) {
+    autoOpt.textContent = 'Este navegador no tiene voces en francés';
+    return;
+  }
+  const isNatural = (v) => /natural|online|neural|premium|enhanced/i.test(v.name);
+  const groups = new Map();
+  for (const v of voices) {
+    const region = voiceRegion(v);
+    if (!groups.has(region)) groups.set(region, []);
+    groups.get(region).push(v);
+  }
+  const order = ['Quebec / Canadá', 'Francia', 'Bélgica', 'Suiza'];
+  const regions = [...groups.keys()].sort((a, b) => {
+    const ia = order.indexOf(a), ib = order.indexOf(b);
+    return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib) || a.localeCompare(b);
+  });
+  for (const region of regions) {
+    const group = document.createElement('optgroup');
+    group.label = region;
+    const list = groups.get(region).sort((a, b) => Number(isNatural(b)) - Number(isNatural(a)) || a.name.localeCompare(b.name));
+    for (const v of list) {
+      const opt = document.createElement('option');
+      opt.value = v.name;
+      opt.textContent = voiceLabel(v);
+      opt.title = v.name;
+      group.append(opt);
+    }
+    select.append(group);
+  }
+  // Si la voz guardada no existe en este navegador, se queda en «Automática» (sin borrarla)
+  select.value = voices.some(v => v.name === saved) ? saved : '';
+}
+
+function setupVoiceSelect() {
+  const select = document.getElementById('voice-select');
+  const testBtn = document.getElementById('voice-test-btn');
+  if (!select) return;
+  if (!window.speechSynthesis) {
+    select.disabled = true;
+    if (testBtn) testBtn.disabled = true;
+    select.options[0].textContent = 'Este navegador no puede leer en voz alta';
+    return;
+  }
+  fillVoiceSelect();
+  window.speechSynthesis.addEventListener('voiceschanged', fillVoiceSelect);
+  select.addEventListener('change', () => {
+    setPreferredVoiceName(select.value);
+    speakText(VOICE_SAMPLE);
+  });
+  if (testBtn) testBtn.addEventListener('click', () => speakText(VOICE_SAMPLE));
+}
+
 function init() {
   const savedKey = localStorage.getItem('geminiApiKey');
   if (savedKey) {
@@ -217,6 +285,7 @@ function init() {
   selectModule(modules[0].id);
   setupEvents();
   setupSettingsToggle();
+  setupVoiceSelect();
   setupAuth();
 }
 

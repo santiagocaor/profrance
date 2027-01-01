@@ -320,6 +320,36 @@ body {
   cursor: pointer;
 }
 
+.voice-row {
+  display: flex;
+  gap: 0.4rem;
+  align-items: stretch;
+  margin-bottom: 0.9rem;
+}
+
+.settings .voice-row select {
+  margin-bottom: 0;
+  min-width: 0;
+  flex: 1;
+}
+
+.voice-test-btn {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2.6rem;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius);
+  background: var(--md-sys-color-primary-container);
+  color: var(--md-sys-color-on-primary-container);
+  cursor: pointer;
+}
+
+.voice-test-btn:hover {
+  filter: brightness(0.96);
+}
+
 .settings input:focus,
 .settings select:focus {
   outline: none;

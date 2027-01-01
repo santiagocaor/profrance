@@ -47,6 +47,15 @@
           <option value="C1">C1 · Avanzado</option>
           <option value="C2">C2 · Experto</option>
         </select>
+        <label for="voice-select">Voz en francés:</label>
+        <div class="voice-row">
+          <select id="voice-select" title="Voz con la que se leen las frases y textos en francés">
+            <option value="">Automática (la mejor que haya)</option>
+          </select>
+          <button type="button" id="voice-test-btn" class="voice-test-btn" title="Escuchar esta voz" aria-label="Escuchar esta voz">
+            <span class="material-symbols-outlined" aria-hidden="true">volume_up</span>
+          </button>
+        </div>
         <label for="api-key">Gemini API Key:</label>
         <input type="password" id="api-key" placeholder="Pega tu API Key aquí">
         <div class="settings-actions" style="margin-top: 0.8rem; display: flex; gap: 0.5rem;">
