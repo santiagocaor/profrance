@@ -26,14 +26,30 @@ test.describe('Opciones de cada módulo', () => {
     await expect(app.output().locator('.lectura-paragraph-group')).toHaveCount(1);
   });
 
-  test('el panel de entrada se contrae tras una respuesta, salvo en los módulos que lo fijan', async ({ app, gemini, page }) => {
+  test('el panel de entrada se contrae tras una respuesta, también al empezar el chat', async ({ app, gemini, page }) => {
     gemini.reply('### Traducción\nBonjour');
     await app.generate('traductor', 'input_texto', 'hola');
     await expect(page.locator('#input-panel')).toHaveClass(/collapsed/);
 
     gemini.reply('Salut!');
     await app.generate('chat', 'input_tema', 'café');
+    await expect(page.locator('#input-panel')).toHaveClass(/collapsed/);
+    await expect(page.locator('#input-panel-summary-text')).toContainText('Charla:');
+    await expect(page.locator('#input-panel-summary-text')).toContainText('café');
+
+    // Se puede volver a abrir para cambiar de tema
+    await page.locator('#input-panel-toggle').click();
     await expect(page.locator('#input-panel')).not.toHaveClass(/collapsed/);
+  });
+
+  test('en una ventana baja (1355x630) los mensajes del chat se leen bien', async ({ app, gemini, page }) => {
+    await page.setViewportSize({ width: 1355, height: 630 });
+    gemini.reply("Salut ! Qu'est-ce que tu aimes faire la fin de semaine ?");
+    await app.generate('chat', 'input_tema', 'Pasatiempos');
+    const messages = await page.locator('#chat-messages-box').boundingBox();
+    expect(messages.height).toBeGreaterThanOrEqual(150);
+    await expect(page.locator('.chat-bubble.ai')).toBeInViewport({ ratio: 1 });
+    await expect(page.locator('#chat-user-input')).toBeInViewport({ ratio: 1 });
   });
 });
 
@@ -51,5 +67,26 @@ test.describe('Diseño en el ordenador (1366x768)', () => {
     gemini.reply("Salut ! Qu'est-ce que tu aimes faire ?");
     await app.generate('chat', 'input_tema', 'Pasatiempos');
     await expect(page.locator('#chat-user-input')).toBeInViewport({ ratio: 1 });
+  });
+});
+
+test.describe('Ventana baja del ordenador (1353x640)', () => {
+  test.use({ viewport: { width: 1353, height: 640 } });
+
+  test('el formulario no tiene barra de desplazamiento propia y el botón de enviar se ve', async ({ app, page }) => {
+    for (const [id, variant] of [['flashcards'], ['flashcards', 'flashcards_frases'], ['lectura', 'dialogo'], ['conjugador']]) {
+      await app.openModule(id);
+      if (variant) await page.click(`.variant-btn[data-id="${variant}"]`);
+      const panel = page.locator('#input-panel');
+      expect(await panel.evaluate(el => el.scrollHeight <= el.clientHeight + 1), `${variant || id}: sin desplazamiento interno`).toBe(true);
+      await expect(page.locator('#submit-btn')).toBeInViewport({ ratio: 1 });
+    }
+  });
+
+  test('los campos cortos comparten fila', async ({ app, page }) => {
+    await app.openModule('lectura');
+    const nivel = await page.locator('#input_nivel').boundingBox();
+    const tema = await page.locator('#input_tema').boundingBox();
+    expect(Math.abs(nivel.y - tema.y)).toBeLessThan(4);
   });
 });

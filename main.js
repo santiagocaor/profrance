@@ -100,7 +100,7 @@ function cancelActiveRequest() {
   setLoading(false);
 }
 
-function setInputPanelCollapsed(collapsed, summary = '') {
+function setInputPanelCollapsed(collapsed, summary = '', label = 'Texto original') {
   if (!dom.inputPanel) return;
   if (currentModule?.fixedInputPanel) {
     dom.inputPanel.classList.remove('collapsed');
@@ -118,7 +118,7 @@ function setInputPanelCollapsed(collapsed, summary = '') {
     }
     if (summary && dom.inputPanelSummaryText) {
       const cleanSummary = summary.length > 60 ? summary.substring(0, 60) + '...' : summary;
-      dom.inputPanelSummaryText.innerHTML = `<span class="summary-label">Texto original:</span> <span class="summary-content">«${escapeHtml(cleanSummary)}»</span>`;
+      dom.inputPanelSummaryText.innerHTML = `<span class="summary-label">${escapeHtml(label)}:</span> <span class="summary-content">«${escapeHtml(cleanSummary)}»</span>`;
     }
   } else {
     dom.inputPanel.classList.remove('collapsed');
@@ -715,6 +715,8 @@ function setupEvents() {
               
               chatHistory.push({ role: 'AI', text: greeting });
               renderChatInterface(apiKey);
+              // El formulario de nivel y tema se pliega para que la conversación tenga sitio
+              setInputPanelCollapsed(true, `${currentChatLevel} · ${currentChatTopic}`, 'Charla');
           } catch (error) {
               if (!isCurrent()) return;
               dom.outputContent.innerHTML = `<div class="error-message">Error: ${escapeHtml(error.message)}</div>`;

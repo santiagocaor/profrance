@@ -352,10 +352,6 @@ body {
 
 .input-panel {
   flex: none;
-  /* Con muchos campos o una lista larga (Mis Lecciones Guardadas) el panel no debe ocupar todo:
-     se desplaza por dentro y deja sitio a la respuesta */
-  max-height: 55%;
-  overflow-y: auto;
   background-color: var(--panel-bg);
   border-radius: var(--radius);
   border: 1px solid var(--border-color);
@@ -1158,26 +1154,7 @@ body {
   min-height: 400px;
 }
 
-/* En el ordenador el chat ocupa el alto disponible y el campo para responder queda siempre a la vista */
-@media (min-width: 769px) {
-  .output-panel.chat-mode #output-content {
-    flex: 1;
-    min-height: 0;
-    display: flex;
-    flex-direction: column;
-  }
 
-  .output-panel.chat-mode .chat-container {
-    flex: 1;
-    min-height: 0;
-    height: auto;
-  }
-
-  .output-panel.chat-mode .chat-messages {
-    max-height: none;
-    min-height: 0;
-  }
-}
 
 .chat-messages {
   flex: 1;
@@ -2166,4 +2143,101 @@ body {
 .variant-btn:focus-visible {
   outline: 2px solid var(--md-sys-color-primary);
   outline-offset: 2px;
+}
+
+
+/* ==========================================================================
+   ORDENADOR: UNA SOLA COLUMNA QUE SE DESPLAZA ENTERA
+   Sin barras de desplazamiento dentro del formulario ni de la respuesta: el formulario
+   ocupa lo justo, la respuesta se ve completa y la página baja como en el móvil.
+   ========================================================================== */
+@media (min-width: 769px) {
+  .content-area {
+    padding: 1.5rem 2rem 0;
+  }
+
+  .module-header {
+    margin-bottom: 1.2rem;
+  }
+
+  .module-header h2 {
+    font-size: 1.9rem;
+  }
+
+  .module-header h2 .header-icon {
+    font-size: 1.9rem;
+  }
+
+  .module-header p {
+    font-size: 1rem;
+  }
+
+  .workspace {
+    gap: 1.2rem;
+    overflow-y: auto;
+    padding-bottom: 1.5rem;
+    scroll-padding-top: 0.5rem;
+  }
+
+  .input-panel {
+    padding: 1rem 1.5rem 0.9rem;
+  }
+
+  .output-panel {
+    flex: 1 0 auto;
+    min-height: 200px;
+    overflow: visible;
+  }
+
+  /* Campos cortos (niveles, longitudes, etiquetas) en la misma fila; los textos largos a todo el ancho */
+  #dynamic-inputs {
+    display: flex;
+    flex-wrap: wrap;
+    column-gap: 1rem;
+  }
+
+  #dynamic-inputs > * {
+    flex: 1 1 220px;
+    min-width: 0;
+  }
+
+  #dynamic-inputs > :not(.input-group),
+  #dynamic-inputs > .input-group:has(textarea),
+  #dynamic-inputs > .input-group:has(.variant-switch) {
+    flex-basis: 100%;
+  }
+
+  .input-group label {
+    margin-bottom: 0.35rem;
+  }
+
+  .input-group input,
+  .input-group textarea,
+  .input-group select {
+    padding: 0.75rem 1rem;
+  }
+
+  .input-group textarea {
+    min-height: 84px;
+  }
+
+  #submit-btn {
+    width: 48px;
+    height: 48px;
+  }
+
+  /* Chat: los mensajes ocupan el alto de la ventana menos la cabecera y el campo para responder */
+  .output-panel.chat-mode #output-content,
+  .output-panel.chat-mode .chat-container {
+    flex: none;
+    height: auto;
+    min-height: 0;
+  }
+
+  .output-panel.chat-mode .chat-messages {
+    flex: none;
+    height: max(200px, calc(100dvh - 420px));
+    min-height: 0;
+    max-height: none;
+  }
 }
