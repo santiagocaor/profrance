@@ -31,6 +31,12 @@
       </nav>
 
       <div class="settings">
+        <button type="button" id="settings-toggle" class="settings-toggle" aria-expanded="true" aria-controls="settings-body">
+          <span class="material-symbols-outlined" aria-hidden="true">settings</span>
+          <span class="settings-toggle-text">Ajustes<span id="settings-summary" class="settings-summary"></span></span>
+          <span class="material-symbols-outlined settings-chevron" aria-hidden="true">expand_less</span>
+        </button>
+        <div id="settings-body" class="settings-body">
         <label for="user-level">Mi nivel de francés:</label>
         <select id="user-level" title="La IA adapta explicaciones, ejemplos y ejercicios a tu nivel">
           <option value="">Sin indicar</option>
@@ -78,6 +84,7 @@
               <span class="sync-text">Sincronizado con la nube</span>
             </div>
           </div>
+        </div>
         </div>
       </div>
     </aside>

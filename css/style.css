@@ -183,6 +183,29 @@ body {
   font-weight: 500;
 }
 
+/* En el ordenador, módulos más juntos para que quepan todos en pantallas bajas */
+@media (min-width: 769px) {
+  #module-nav {
+    gap: 0.15rem;
+  }
+
+  .sidebar {
+    width: 300px;
+    padding: 1.25rem 1.25rem 1rem;
+  }
+
+  .nav-item {
+    padding: 0.5rem 1rem;
+    font-size: 0.9rem;
+    white-space: nowrap;
+  }
+
+  .nav-item > span:last-child {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+}
+
 .nav-item .nav-icon {
   font-size: 1.25rem;
   flex-shrink: 0;
@@ -206,8 +229,51 @@ body {
 .settings {
   flex: 0 0 auto;
   margin-top: auto;
-  padding-top: 1.2rem;
+  padding-top: 0.8rem;
   border-top: 1px solid var(--border-color);
+}
+
+.settings-toggle {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  width: 100%;
+  padding: 0.55rem 0.75rem;
+  margin-bottom: 0.4rem;
+  background: transparent;
+  border: none;
+  border-radius: var(--radius-full);
+  color: var(--text-secondary);
+  font-family: var(--font-family);
+  font-size: 0.9rem;
+  font-weight: 600;
+  cursor: pointer;
+  text-align: left;
+}
+
+.settings-toggle:hover {
+  background-color: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.settings-toggle-text {
+  flex: 1;
+}
+
+.settings-summary {
+  font-weight: 500;
+}
+
+.settings-chevron {
+  transition: transform 0.2s ease;
+}
+
+.settings-toggle[aria-expanded="false"] .settings-chevron {
+  transform: rotate(180deg);
+}
+
+.settings-body[hidden] {
+  display: none;
 }
 
 .settings label {
