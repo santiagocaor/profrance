@@ -1,6 +1,7 @@
 // Exporta una lección como un archivo HTML independiente e interactivo (con audio)
 import { cleanFrenchWord, escapeHtml, sanitizeHtml } from './html.js';
 import { showButtonFeedback } from './ui.js';
+import { pickFrenchVoice, getPreferredVoiceName } from './voices.js';
 
 // --- EXPORTAR A HTML INTERACTIVO CON AUDIO (UNIVERSAL PARA TODAS LAS SECCIONES) ---
 export function exportDirectHTML(lessonTitle, moduleTitle, contentHtml, triggerBtn = null) {
@@ -307,6 +308,9 @@ export function exportDirectHTML(lessonTitle, moduleTitle, contentHtml, triggerB
 
     // Expresión con nombre fijo: en la build minificada la función de la app se llama distinto
     const cleanFrenchWord = (${cleanFrenchWord.toString()});
+    const pickFrenchVoice = (${pickFrenchVoice.toString()});
+    // Voz elegida en Ajustes al exportar; si este navegador no la tiene, se elige otra sola
+    const preferredVoiceName = ${JSON.stringify(getPreferredVoiceName()).replace(/</g, '\\u003c')};
 
     function speakText(text) {
       if (!window.speechSynthesis) return;
@@ -315,11 +319,8 @@ export function exportDirectHTML(lessonTitle, moduleTitle, contentHtml, triggerB
       
       const playVoice = () => {
         const voices = window.speechSynthesis.getVoices();
-        const frVoices = voices.filter(v => v.lang.startsWith('fr'));
-        if (frVoices.length > 0) {
-          let bestVoice = frVoices.find(v => v.name.includes('Natural') || v.name.includes('Online') || v.name.includes('Google') || v.name.includes('Premium'));
-          if (!bestVoice) bestVoice = frVoices.find(v => v.lang.startsWith('fr-CA'));
-          if (!bestVoice) bestVoice = frVoices[0];
+        const bestVoice = pickFrenchVoice(voices, preferredVoiceName);
+        if (bestVoice) {
           utterance.voice = bestVoice;
           utterance.lang = bestVoice.lang;
         } else {
