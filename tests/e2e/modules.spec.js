@@ -36,3 +36,20 @@ test.describe('Opciones de cada módulo', () => {
     await expect(page.locator('#input-panel')).not.toHaveClass(/collapsed/);
   });
 });
+
+test.describe('Diseño en el ordenador (1366x768)', () => {
+  test.use({ viewport: { width: 1366, height: 768 } });
+
+  test('el Pronunciador muestra las velocidades y Exportar sin recortarlos', async ({ app, page }) => {
+    await app.openModule('pronunciador');
+    await page.fill('#pronunciador-simple-text', 'Bonjour');
+    await expect(page.locator('.btn-speed-pill[data-rate="0.25"]')).toBeInViewport({ ratio: 1 });
+    await expect(page.locator('#pronunciador-export-btn')).toBeInViewport({ ratio: 1 });
+  });
+
+  test('en el chat el campo para responder se ve sin desplazar', async ({ app, gemini, page }) => {
+    gemini.reply("Salut ! Qu'est-ce que tu aimes faire ?");
+    await app.generate('chat', 'input_tema', 'Pasatiempos');
+    await expect(page.locator('#chat-user-input')).toBeInViewport({ ratio: 1 });
+  });
+});

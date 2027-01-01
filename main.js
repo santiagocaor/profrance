@@ -391,7 +391,10 @@ function selectModule(id) {
   dom.desc.textContent = currentModule.description;
 
   // Reset output
-  dom.outputContent.innerHTML = '<p class="placeholder-text">La respuesta aparecerá aquí...</p>';
+  dom.outputContent.innerHTML = currentModule.id === 'saved_lessons'
+    ? '<p class="placeholder-text">Elige una lección de la lista para verla aquí.</p>'
+    : '<p class="placeholder-text">La respuesta aparecerá aquí...</p>';
+  if (dom.outputPanel) dom.outputPanel.classList.remove('chat-mode');
   dom.saveBtn.classList.add('hidden');
   dom.copyBtn.classList.add('hidden');
   if (dom.exportHtmlBtn) dom.exportHtmlBtn.classList.add('hidden');
@@ -422,7 +425,7 @@ function renderInputs(inputs) {
   if (currentModule.id === 'saved_lessons') {
       dom.submitBtn.classList.add('hidden');
       if (dom.outputPanel) dom.outputPanel.style.display = '';
-      if (dom.inputPanel) { dom.inputPanel.style.flex = ''; dom.inputPanel.style.maxWidth = ''; dom.inputPanel.style.margin = ''; }
+      if (dom.inputPanel) { dom.inputPanel.style.flex = ''; dom.inputPanel.style.maxHeight = ''; dom.inputPanel.style.maxWidth = ''; dom.inputPanel.style.margin = ''; }
       savedSearchQuery = '';
       renderSavedLessonsView();
       return;
@@ -433,6 +436,7 @@ function renderInputs(inputs) {
       if (dom.outputPanel) dom.outputPanel.style.display = 'none';
       if (dom.inputPanel) {
           dom.inputPanel.style.flex = '1';
+          dom.inputPanel.style.maxHeight = 'none';
           dom.inputPanel.style.maxWidth = '640px';
           dom.inputPanel.style.margin = '0 auto';
       }
@@ -441,7 +445,7 @@ function renderInputs(inputs) {
   }
   
   if (dom.outputPanel) dom.outputPanel.style.display = '';
-  if (dom.inputPanel) { dom.inputPanel.style.flex = ''; dom.inputPanel.style.maxWidth = ''; dom.inputPanel.style.margin = ''; }
+  if (dom.inputPanel) { dom.inputPanel.style.flex = ''; dom.inputPanel.style.maxHeight = ''; dom.inputPanel.style.maxWidth = ''; dom.inputPanel.style.margin = ''; }
   dom.submitBtn.classList.remove('hidden');
   
   inputs.forEach(input => {
@@ -1455,7 +1459,7 @@ function renderSavedLessonsView(selectedModuleFilter = null) {
                     <span class="material-symbols-outlined saved-folder-icon">folder</span>
                     <strong>${escapeHtml(modName)}</strong>
                 </div>
-                <span class="saved-folder-count">${count} guardadas</span>
+                <span class="saved-folder-count">${count} ${count === 1 ? 'guardada' : 'guardadas'}</span>
             `;
             
             folder.addEventListener('click', () => renderSavedLessonsView(modName));
@@ -1525,7 +1529,7 @@ function buildSavedSearchBar(selectedModuleFilter) {
     bar.className = 'saved-search';
     bar.innerHTML = `
         <span class="material-symbols-outlined" aria-hidden="true">search</span>
-        <input type="search" id="saved-search-input" placeholder="Buscar en todas las lecciones guardadas" aria-label="Buscar en las lecciones guardadas" maxlength="100" autocomplete="off">
+        <input type="search" id="saved-search-input" placeholder="Buscar lecciones" aria-label="Buscar en las lecciones guardadas" maxlength="100" autocomplete="off">
     `;
     const input = bar.querySelector('input');
     input.value = savedSearchQuery;
@@ -1998,6 +2002,7 @@ function renderChatInterface(apiKey) {
         }
     }
     
+    if (dom.outputPanel) dom.outputPanel.classList.add('chat-mode');
     dom.outputContent.innerHTML = `
       <div class="chat-container">
         <div class="chat-messages" id="chat-messages-box"></div>
@@ -2135,8 +2140,8 @@ function renderPronunciadorView(initialText = '') {
           </button>
         </div>
         
-        <div style="display: flex; align-items: center; justify-content: center; gap: 0.8rem; flex-wrap: wrap;">
-          <span style="font-size: 1rem; font-weight: 600; color: var(--md-sys-color-on-surface-variant); margin-right: 0.2rem;">Velocidad:</span>
+        <div class="pronunciador-speed-row" style="display: flex; align-items: center; justify-content: center; gap: 0.8rem; flex-wrap: wrap;">
+          <span class="speed-row-label" style="font-size: 1rem; font-weight: 600; color: var(--md-sys-color-on-surface-variant); margin-right: 0.2rem;">Velocidad:</span>
           <button type="button" class="btn-speed-pill ${pronunciadorAudioRate === 1.0 ? 'active' : ''}" data-rate="1.0">100%</button>
           <button type="button" class="btn-speed-pill ${pronunciadorAudioRate === 0.75 ? 'active' : ''}" data-rate="0.75">75%</button>
           <button type="button" class="btn-speed-pill ${pronunciadorAudioRate === 0.5 ? 'active' : ''}" data-rate="0.5">50%</button>
