@@ -1175,7 +1175,8 @@ body {
 
   .output-panel.chat-mode .chat-messages {
     max-height: none;
-    min-height: 0;
+    /* En ventanas bajas los mensajes conservan un alto legible; si no cabe, el panel se desplaza */
+    min-height: 160px;
   }
 }
 
