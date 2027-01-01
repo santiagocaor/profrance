@@ -1,6 +1,6 @@
 // Vista de lectura bilingüe (Lectura, Diálogo...): texto en francés, traducción y explicaciones
 import { marked } from 'marked';
-import { cleanFrenchWord, parseInertHtml, preprocessMarkdown, processFrenchText, sanitizeHtml } from '../html.js';
+import { cleanFrenchWord, collapseAnswerSections, parseInertHtml, preprocessMarkdown, processFrenchText, sanitizeHtml } from '../html.js';
 
 export function renderLecturaLayout(text, moduleType = 'lectura') {
     const lines = text.split('\n');
@@ -8,13 +8,25 @@ export function renderLecturaLayout(text, moduleType = 'lectura') {
     let spanishLines = [];
     let explicacionLines = [];
     let nivelLines = [];
+    let comprensionLines = [];
     
-    let currentSection = ''; // 'fr', 'es', 'explicacion', 'nivel'
+    let currentSection = ''; // 'fr', 'es', 'explicacion', 'nivel', 'comprension'
     
     for (let line of lines) {
         const trimmedLine = line.trim();
         const isHeadingLine = /^#{1,4}\s+/.test(trimmedLine) || (/^\*\*[^*]+\*\*:?$/.test(trimmedLine) && trimmedLine.length < 100);
         const lowerLine = trimmedLine.toLowerCase();
+
+        // Las preguntas de comprensión (Analizador) y sus respuestas van siempre al final
+        if (currentSection === 'comprension') {
+            comprensionLines.push(line);
+            continue;
+        }
+        if (isHeadingLine && /^#{1,4}\s+/.test(trimmedLine) && (lowerLine.includes('preguntas de comprensión') || lowerLine.includes('preguntas de comprension'))) {
+            currentSection = 'comprension';
+            comprensionLines.push(line);
+            continue;
+        }
 
         if (isHeadingLine) {
             if (currentSection !== 'nivel' && (lowerLine.includes('nivel detectado') || lowerLine.includes('nivel cefr') || lowerLine.includes('evaluación del nivel') || lowerLine.includes('evaluacion del nivel'))) {
@@ -44,7 +56,7 @@ export function renderLecturaLayout(text, moduleType = 'lectura') {
     }
     
     if (frenchLines.length === 0 && spanishLines.length === 0 && explicacionLines.length === 0 && nivelLines.length === 0) {
-        const fallbackHtml = processFrenchText(marked.parse(preprocessMarkdown(text)));
+        const fallbackHtml = collapseAnswerSections(processFrenchText(marked.parse(preprocessMarkdown(text))));
         return sanitizeHtml(fallbackHtml, ['type']);
     }
     
@@ -52,6 +64,11 @@ export function renderLecturaLayout(text, moduleType = 'lectura') {
     const spanishMd = spanishLines.join('\n').trim();
     const explicacionMd = explicacionLines.join('\n').trim();
     const nivelMd = nivelLines.join('\n').trim();
+    const comprensionMd = comprensionLines.join('\n').trim();
+    // Las soluciones quedan ocultas hasta pulsar "Ver respuestas"
+    const comprensionHtml = comprensionMd
+        ? collapseAnswerSections(processFrenchText(marked.parse(preprocessMarkdown(comprensionMd))))
+        : '';
     
     let explicacionHtml = marked.parse(preprocessMarkdown(explicacionMd));
     explicacionHtml = processFrenchText(explicacionHtml);
@@ -182,6 +199,12 @@ export function renderLecturaLayout(text, moduleType = 'lectura') {
         <div class="lectura-explicacion">
             <h3 class="lectura-header"><span class="material-symbols-outlined">analytics</span> ${expTitle}</h3>
             <div class="lectura-body">${explicacionHtml}</div>
+        </div>
+        ` : ''}
+
+        ${comprensionHtml ? `
+        <div class="lectura-explicacion lectura-comprension">
+            <div class="lectura-body">${comprensionHtml}</div>
         </div>
         ` : ''}
     </div>

@@ -2,6 +2,8 @@ import { userText } from '../prompts.js';
 
 export const flashcardsModule = {
   id: 'flashcards',
+  group: 'tarjetas',
+  variantLabel: 'Palabras',
   deckType: 'word',
   title: 'Tarjetas de Memoria',
   icon: 'style',

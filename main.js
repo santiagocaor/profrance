@@ -10,7 +10,7 @@ import { cleanDictText, renderDiccionarioHTML } from './js/render/diccionario.js
 import { renderLecturaLayout } from './js/render/lectura.js';
 import { exportDirectHTML } from './js/export-html.js';
 import { makeWordCard, makePhraseCard, extractTranslationPair, renderDeckHTML, sanitizeImportedCard, CARD_TEXT_MAX, normalizeTag, takeSuggestedTag, applyPhraseTag, getPhraseTag, TAG_MAX } from './js/flashcards.js';
-import { modules, findModule } from './js/modules.js';
+import { modules, findModule, navEntries, groupVariants, MODULE_GROUPS } from './js/modules.js';
 import { generateContent, geminiFetch } from './js/api.js';
 import { 
   loginWithGoogle, 
@@ -379,17 +379,15 @@ function refreshLocalDataViews() {
 
 function renderNav() {
   dom.nav.innerHTML = '';
-  modules.forEach(mod => {
+  navEntries().forEach(entry => {
     const btn = document.createElement('button');
     btn.className = 'nav-item';
-    if (mod.icon) {
-      btn.innerHTML = `<span class="material-symbols-outlined nav-icon">${mod.icon}</span><span>${mod.title}</span>`;
-      btn.title = mod.title;
-    } else {
-      btn.textContent = mod.title;
-    }
-    btn.dataset.id = mod.id;
-    btn.addEventListener('click', () => selectModule(mod.id));
+    btn.innerHTML = `<span class="material-symbols-outlined nav-icon">${entry.icon}</span><span>${entry.title}</span>`;
+    btn.title = entry.title;
+    btn.dataset.id = entry.id;
+    // Todos los módulos que abre esta entrada (varios si es un grupo: Texto / Diálogo…)
+    btn.dataset.variants = entry.ids.join(' ');
+    btn.addEventListener('click', () => selectModule(entry.id));
     dom.nav.appendChild(btn);
   });
 }
@@ -411,18 +409,24 @@ function closeSidebar() {
 }
 
 function selectModule(id) {
+  const previousModule = currentModule;
   currentModule = modules.find(m => m.id === id);
+  // Al cambiar de variante dentro de un grupo (Texto ↔ Diálogo…) se conservan los campos comunes
+  const carried = previousModule && previousModule !== currentModule && currentModule.group && previousModule.group === currentModule.group
+    ? Object.fromEntries(new FormData(dom.form).entries())
+    : null;
   
   // Update Nav
   document.querySelectorAll('.nav-item').forEach(btn => {
-    btn.classList.toggle('active', btn.dataset.id === id);
+    btn.classList.toggle('active', (btn.dataset.variants || btn.dataset.id).split(' ').includes(id));
   });
 
-  // Update Header
-  if (currentModule.icon) {
-    dom.title.innerHTML = `<span class="material-symbols-outlined header-icon">${currentModule.icon}</span><span>${currentModule.title}</span>`;
+  // Update Header (un grupo muestra su nombre común; la variante se elige dentro)
+  const heading = MODULE_GROUPS[currentModule.group] || currentModule;
+  if (heading.icon) {
+    dom.title.innerHTML = `<span class="material-symbols-outlined header-icon">${heading.icon}</span><span>${heading.title}</span>`;
   } else {
-    dom.title.textContent = currentModule.title;
+    dom.title.textContent = heading.title;
   }
   dom.desc.textContent = currentModule.description;
 
@@ -449,6 +453,15 @@ function selectModule(id) {
 
   // Render Inputs
   renderInputs(currentModule.inputs);
+  if (carried) {
+    Object.entries(carried).forEach(([name, value]) => {
+      const el = dom.dynamicInputs.querySelector(`[name="${CSS.escape(name)}"]`);
+      if (!el || !value) return;
+      if (el.tagName === 'SELECT' && !Array.from(el.options).some(o => o.value === value)) return;
+      el.value = value;
+      el.dispatchEvent(new Event('input'));
+    });
+  }
   
   if(window.innerWidth <= 768) {
       closeSidebar();
@@ -483,6 +496,7 @@ function renderInputs(inputs) {
   if (dom.outputPanel) dom.outputPanel.style.display = '';
   if (dom.inputPanel) { dom.inputPanel.style.flex = ''; dom.inputPanel.style.maxHeight = ''; dom.inputPanel.style.maxWidth = ''; dom.inputPanel.style.margin = ''; }
   dom.submitBtn.classList.remove('hidden');
+  renderVariantSwitch(dom.dynamicInputs);
   
   inputs.forEach(input => {
     const group = document.createElement('div');
@@ -601,6 +615,37 @@ function renderInputs(inputs) {
   if (currentModule.deckType) {
     renderDeckSection(dom.dynamicInputs, currentModule.deckType);
   }
+}
+
+// Selector de variante de un grupo (Texto / Diálogo, Palabras / Frases)
+function renderVariantSwitch(container) {
+  const variants = groupVariants(currentModule);
+  if (variants.length < 2) return;
+  const group = document.createElement('div');
+  group.className = 'input-group';
+  const label = document.createElement('span');
+  label.className = 'variant-switch-label';
+  label.id = 'variant-switch-label';
+  label.textContent = MODULE_GROUPS[currentModule.group].switchLabel;
+  const bar = document.createElement('div');
+  bar.className = 'variant-switch';
+  bar.setAttribute('role', 'group');
+  bar.setAttribute('aria-labelledby', label.id);
+  variants.forEach(v => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'variant-btn' + (v.id === currentModule.id ? ' active' : '');
+    btn.dataset.id = v.id;
+    btn.textContent = v.variantLabel;
+    btn.setAttribute('aria-pressed', String(v.id === currentModule.id));
+    btn.addEventListener('click', () => {
+      if (v.id !== currentModule.id) selectModule(v.id);
+    });
+    bar.appendChild(btn);
+  });
+  group.appendChild(label);
+  group.appendChild(bar);
+  container.appendChild(group);
 }
 
 function setupEvents() {
@@ -814,7 +859,8 @@ async function executePrompt(apiKey, prompt, module, isCurrent, lessonTitle, sou
       dom.outputContent.innerHTML = sanitizeHtml(collapseAnswerSections(html));
     }
     if (module.id === 'flashcards_frases') showPhraseTagBar();
-    if (module.practice) showPracticeBox();
+    // La caja de respuestas solo tiene sentido si hay ejercicios con soluciones (p. ej. un análisis antiguo no las tiene)
+    if (module.practice && hasExercises()) showPracticeBox();
 
     // Activar botones
     dom.saveBtn.classList.remove('hidden');
@@ -1118,6 +1164,10 @@ function getUserLevel() {
 // Cada vez que cambia la lección mostrada se invalida cualquier corrección en curso
 let practiceToken = 0;
 let practiceInFlight = false;
+
+function hasExercises() {
+  return !!dom.outputContent.querySelector('details.answer-reveal');
+}
 
 function showPracticeBox() {
   if (!dom.practiceBox) return;
@@ -1729,7 +1779,7 @@ function loadLesson(lesson) {
       dom.outputContent.innerHTML = sanitizeHtml(collapseAnswerSections(processFrenchText(html)));
       if (moduleId === 'flashcards_frases') showPhraseTagBar();
     }
-    if (findModule(moduleId)?.practice) showPracticeBox(); else hidePracticeBox();
+    if (findModule(moduleId)?.practice && hasExercises()) showPracticeBox(); else hidePracticeBox();
     
     dom.saveBtn.classList.add('hidden'); // Ya está guardada
     dom.copyBtn.classList.remove('hidden'); // Permitir copiar lecciones cargadas

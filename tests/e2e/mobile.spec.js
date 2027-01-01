@@ -8,7 +8,9 @@ const CONJUGACION = '### Conjugación de *aller*\n| Pronombre | Présent | Pass�
 /** En el móvil los módulos se eligen desde el menú lateral */
 async function openModule(page, id) {
   await page.click('#mobile-menu-btn');
-  await page.click(`.nav-item[data-id="${id}"]`);
+  await page.click(`.nav-item[data-variants~="${id}"]`);
+  const variant = page.locator(`.variant-btn[data-id="${id}"]`);
+  if (await variant.count() && !(await variant.getAttribute('class')).includes('active')) await variant.click();
 }
 
 async function generate(app, page, moduleId, inputId, value) {

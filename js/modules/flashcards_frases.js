@@ -15,6 +15,8 @@ Escríbela en la PRIMERA línea, antes de las tarjetas, exactamente así:
 
 export const flashcardsFrasesModule = {
   id: 'flashcards_frases',
+  group: 'tarjetas',
+  variantLabel: 'Frases',
   deckType: 'phrase',
   title: 'Tarjetas de Frases',
   icon: 'auto_awesome_motion',

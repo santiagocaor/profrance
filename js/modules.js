@@ -23,6 +23,12 @@ import { savedLessonsModule } from './modules/saved_lessons.js';
 //  - adaptsToLevel: true    → al prompt se le añade el nivel elegido en "Mi nivel" (js/prompts.js)
 //  - practice: true         → la respuesta tiene ejercicios: sus soluciones (### Respuestas) se ocultan
 //                             y se muestra la caja para escribir y corregir las respuestas
+//  - group + variantLabel   → varios módulos comparten una sola entrada del menú (ver MODULE_GROUPS);
+//                             dentro se elige la variante (Texto / Diálogo, Palabras / Frases).
+//                             Cada variante conserva su id y su título, así que las lecciones y los
+//                             mazos guardados con ella se siguen abriendo igual.
+//  - retired: true          → ya no aparece en el menú; se conserva solo para abrir las lecciones
+//                             que se guardaron con él
 export const modules = [
   traductorModule,
   diccionarioModule,
@@ -40,6 +46,33 @@ export const modules = [
   inmersionModule,
   savedLessonsModule
 ];
+
+// Entradas del menú que agrupan varios módulos
+export const MODULE_GROUPS = {
+  lectura: { title: 'Práctica de Lectura', icon: 'chrome_reader_mode', switchLabel: 'Tipo de texto' },
+  tarjetas: { title: 'Tarjetas de Memoria', icon: 'style', switchLabel: 'Tipo de tarjetas' }
+};
+
+// Módulos de un grupo, en el orden de la lista (vacío si el módulo no tiene grupo)
+export function groupVariants(module) {
+  if (!module || !module.group) return [];
+  return modules.filter(m => m.group === module.group && !m.retired);
+}
+
+// Entradas del menú: los módulos retirados no salen y cada grupo sale una sola vez, con su primer módulo
+export function navEntries() {
+  const seen = new Set();
+  const entries = [];
+  modules.forEach(m => {
+    if (m.retired) return;
+    if (!m.group) { entries.push({ id: m.id, title: m.title, icon: m.icon, ids: [m.id] }); return; }
+    if (seen.has(m.group)) return;
+    seen.add(m.group);
+    const g = MODULE_GROUPS[m.group];
+    entries.push({ id: m.id, group: m.group, title: g.title, icon: g.icon, ids: groupVariants(m).map(v => v.id) });
+  });
+  return entries;
+}
 
 export function findModule(id) {
   return modules.find(m => m.id === id) || null;

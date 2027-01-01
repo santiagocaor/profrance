@@ -2,6 +2,8 @@ import { userText } from '../prompts.js';
 
 export const lecturaModule = {
   id: 'lectura',
+  group: 'lectura',
+  variantLabel: 'Texto',
   layout: 'lectura',
   usesLevelGuide: true,
   title: 'Práctica de Lectura',

@@ -111,8 +111,11 @@ class AppDriver {
     this.allowedCspViolations.push(pattern);
   }
 
+  /** Abre un módulo desde el menú; si es una variante de un grupo (Diálogo, Frases…), la elige dentro */
   async openModule(id) {
-    await this.page.click(`.nav-item[data-id="${id}"]`);
+    await this.page.click(`.nav-item[data-variants~="${id}"]`);
+    const variant = this.page.locator(`.variant-btn[data-id="${id}"]`);
+    if (await variant.count() && !(await variant.getAttribute('class')).includes('active')) await variant.click();
   }
 
   /** Abre el módulo, rellena el campo y envía el formulario (sin esperar la respuesta) */

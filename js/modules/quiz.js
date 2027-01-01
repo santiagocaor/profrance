@@ -1,7 +1,9 @@
 import { userText } from '../prompts.js';
 
+// Retirado del menú (enero 2027): se conserva solo para abrir las lecciones guardadas con él.
 export const quizModule = {
   id: 'quiz',
+  retired: true,
   title: 'Evaluador de Producción',
   icon: 'quiz',
   adaptsToLevel: true,
