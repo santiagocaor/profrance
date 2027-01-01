@@ -25,9 +25,9 @@ export const flashcardsFrasesModule = {
   inputs: [
     { 
       id: 'input_frases', 
-      label: 'Lista de frases, expresiones o situaciones (hasta 15)', 
+      label: 'Frases o situaciones (hasta 15)', 
       type: 'textarea', 
-      placeholder: 'Escribe las frases en español o francés, o situaciones cotidianas. Ej:\n- ¿Me puedes traer la cuenta, por favor?\n- No entiendo lo que estás diciendo\n- Tengo mucha prisa hoy\n- ¿A qué hora abre la tienda?' 
+      placeholder: 'Una por línea. Ej: ¿Me traes la cuenta?' 
     },
     {
       id: 'input_etiqueta',
@@ -35,7 +35,7 @@ export const flashcardsFrasesModule = {
       type: 'text',
       optional: true,
       tagSuggestions: true,
-      placeholder: 'Elige una o escribe una nueva. Si la dejas vacía, la IA sugiere una',
+      placeholder: 'Vacía: la IA sugiere una',
       datalist: DEFAULT_PHRASE_TAGS
     }
   ],

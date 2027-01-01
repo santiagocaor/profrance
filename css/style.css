@@ -999,12 +999,6 @@ body {
     align-self: stretch;
   }
 
-  #submit-btn {
-    width: 48px !important;
-    height: 48px !important;
-    align-self: flex-end !important;
-    border-radius: 50% !important;
-  }
 }
 
 /* ==========================================================================
@@ -2207,24 +2201,9 @@ body {
     flex-basis: 100%;
   }
 
-  .input-group label {
-    margin-bottom: 0.35rem;
-  }
 
-  .input-group input,
-  .input-group textarea,
-  .input-group select {
-    padding: 0.75rem 1rem;
-  }
 
-  .input-group textarea {
-    min-height: 84px;
-  }
 
-  #submit-btn {
-    width: 48px;
-    height: 48px;
-  }
 
   /* Chat: los mensajes ocupan el alto de la ventana menos la cabecera y el campo para responder */
   .output-panel.chat-mode #output-content,
@@ -2240,4 +2219,88 @@ body {
     min-height: 0;
     max-height: none;
   }
+}
+
+
+/* ==========================================================================
+   FORMULARIOS COMPACTOS (todas las pantallas)
+   Etiquetas cortas, campos de una línea, cuadros de texto que crecen al
+   escribir y botón de enviar junto al último campo.
+   ========================================================================== */
+.input-group label,
+.variant-switch-label {
+  font-size: 0.9rem;
+  margin-bottom: 0.3rem;
+}
+
+.input-group input,
+.input-group textarea,
+.input-group select {
+  padding: 0.65rem 1rem;
+  line-height: 1.4;
+  border-radius: 12px 12px 0 0;
+}
+
+.input-group textarea {
+  display: block;
+  min-height: 0;
+  max-height: 260px;
+  height: auto;
+  resize: none;
+  overflow-y: auto;
+}
+
+.field-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 0.5rem;
+}
+
+.field-row > :first-child {
+  flex: 1;
+  min-width: 0;
+}
+
+#submit-btn {
+  flex: none;
+  width: 44px;
+  height: 44px;
+  margin: 0;
+}
+
+#submit-btn span {
+  font-size: 1.25rem;
+}
+
+/* Texto / Diálogo y Palabras / Frases: un interruptor pequeño, sin título visible */
+.variant-switch-label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+.variant-switch {
+  display: inline-flex;
+  padding: 0.2rem;
+  border-radius: 20px;
+}
+
+.variant-btn {
+  flex: none;
+  min-height: 32px;
+  padding: 0 1.1rem;
+  border-radius: 16px;
+  font-size: 0.9rem;
+}
+
+.input-group:has(.variant-switch) {
+  margin-bottom: 0.6rem;
+}
+
+.input-wrapper textarea ~ .clear-input-btn {
+  top: 0.45rem;
+  right: 0.6rem;
 }

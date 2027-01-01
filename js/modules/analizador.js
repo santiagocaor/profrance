@@ -9,7 +9,7 @@ export const analizadorModule = {
   practice: true,
   description: 'Analiza, clasifica el nivel CEFR y traduce cualquier noticia, historia o texto en francés, con preguntas de comprensión.',
   inputs: [
-    { id: 'input_texto', label: 'Pega aquí tu texto, noticia o historia en francés', type: 'textarea', placeholder: 'Pega aquí un artículo de periódico, correo electrónico, historia o diálogo en francés para analizarlo...' }
+    { id: 'input_texto', label: 'Texto en francés', type: 'textarea', placeholder: 'Pega una noticia, un correo o una historia…' }
   ],
   generatePrompt: (data) => `Analiza exhaustivamente el siguiente texto en francés que ha proporcionado el usuario:
 

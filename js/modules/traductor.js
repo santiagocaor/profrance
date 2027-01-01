@@ -7,7 +7,7 @@ export const traductorModule = {
   icon: 'translate',
   description: 'Traducción natural entre español y francés con explicaciones contextuales y notas de Quebec.',
   inputs: [
-    { id: 'input_texto', label: 'Texto en Español o Francés', type: 'textarea', placeholder: 'Pega aquí el texto...' }
+    { id: 'input_texto', label: 'Texto en español o francés', type: 'textarea', placeholder: 'Escribe o pega el texto…' }
   ],
   adaptsToLevel: true,
   generatePrompt: (data) => `Traduce el siguiente texto entre español y francés:

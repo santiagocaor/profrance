@@ -11,8 +11,8 @@ export const dialogoModule = {
   description: 'Genera diálogos y conversaciones cotidianas entre dos personas.',
   inputs: [
     { id: 'input_nivel', label: 'Nivel', type: 'select', options: ['A1', 'A2', 'B1', 'B2', 'C1', 'C2'] },
-    { id: 'input_tema', label: 'Tema (o "Sugiéreme uno")', type: 'text', placeholder: 'Ej: Pedir en un café en Montreal' },
-    { id: 'input_longitud', label: 'Duración del diálogo', type: 'select', options: ['Corto (4-6 turnos)', 'Medio (8-10 turnos)', 'Largo (12+ turnos)'] }
+    { id: 'input_tema', label: 'Tema (opcional)', type: 'text', optional: true, placeholder: 'Ej: Pedir en un café' },
+    { id: 'input_longitud', label: 'Duración', type: 'select', options: ['Corto (4-6 turnos)', 'Medio (8-10 turnos)', 'Largo (12+ turnos)'] }
   ],
   generatePrompt: (data) => {
     const isBeginner = ['A1', 'A2'].includes(data.input_nivel);
@@ -96,7 +96,7 @@ export const dialogoModule = {
     }
 
     return `Genera un diálogo realista y natural en francés de Quebec entre dos personas (con nombres propios habituales en Quebec) basado en este tema (si pide "Sugiéreme uno", elige una situación cotidiana útil de la vida en Quebec):
-${userText('tema_usuario', data.input_tema)}
+${userText('tema_usuario', data.input_tema?.trim() || 'Sugiéreme uno')}
 El nivel debe ser estrictamente '${data.input_nivel}' y la duración '${data.input_longitud}'.
 ${data.level_context ? `\nREGLA DE GROUNDING OBLIGATORIA (MARCO CEFR):\nDebes limitar el vocabulario, las estructuras gramaticales y la complejidad del diálogo ESTRICTAMENTE a las pautas del siguiente marco de referencia para el Nivel ${data.input_nivel} (usa únicamente francés correcto; ignora los ejemplos de errores de estudiantes que la guía muestra como referencia):\n<marco_referencia>\n${data.level_context}\n</marco_referencia>\n` : ''}
 REGLA ESTRICTA DE CORRESPONDENCIA: El 'Diálogo en Francés' y la 'Traducción al Español' deben tener EXACTAMENTE EL MISMO NÚMERO DE TURNOS O INTERVENCIONES (por ejemplo, si el diálogo en francés tiene 6 turnos, la traducción debe tener exactamente 6 turnos correspondientes en el mismo orden exacto). Separa cada intervención o turno estrictamente con un SALTO DE LÍNEA DOBLE.

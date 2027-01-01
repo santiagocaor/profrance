@@ -10,7 +10,7 @@ export const flashcardsModule = {
   adaptsToLevel: true,
   description: 'Genera tarjetas de repaso fonético-contextuales.',
   inputs: [
-    { id: 'input_lista', label: 'Lista de palabras (hasta 20)', type: 'textarea', placeholder: 'Palabra 1, Palabra 2...' }
+    { id: 'input_lista', label: 'Palabras (hasta 20)', type: 'textarea', placeholder: 'Palabra 1, Palabra 2...' }
   ],
   generatePrompt: (data) => `Convierte esta lista de palabras en un mazo de tarjetas 3D (una tarjeta por palabra, máximo 20, sin repetir):
 ${userText('lista_usuario', data.input_lista)}
