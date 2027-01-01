@@ -1,13 +1,14 @@
 import { marked } from 'marked';
 import { makeKeyboardButton } from './js/a11y.js';
 import { escapeHtml, sanitizeHtml, toPlainText, cleanFrenchWord, cleanAndParseJSON, preprocessMarkdown, processFrenchText, collapseAnswerSections } from './js/html.js';
-import { LEVELS, levelInstruction, practiceCheckPrompt } from './js/prompts.js';
+import { LEVELS, levelInstruction, practiceCheckPrompt, chatSummaryPrompt } from './js/prompts.js';
 import { showButtonFeedback } from './js/ui.js';
 import { LESSONS_KEY, DICT_KEY, FLASHCARDS_KEY, getSavedFlashcards, setSavedFlashcards, uploadFlashcard, getSavedLessons, getSavedDictionaryWords, setSavedDictionaryWords, getSyncedIds, setSyncedIds, adoptLocalDataFor, releaseLocalData, reconcileWithCloud, isValidDocId, makeDictionaryId, uploadLesson, uploadDictionaryWord } from './js/storage.js';
 import { getModuleTitle, resolveLessonModuleId, lessonFolderName } from './js/lesson-modules.js';
 import { setAudioRate, speakText } from './js/audio.js';
 import { cleanDictText, renderDiccionarioHTML } from './js/render/diccionario.js';
 import { renderLecturaLayout } from './js/render/lectura.js';
+import { withOriginalText, highlightCorrections } from './js/render/corrector.js';
 import { exportDirectHTML } from './js/export-html.js';
 import { makeWordCard, makePhraseCard, extractTranslationPair, renderDeckHTML, sanitizeImportedCard, CARD_TEXT_MAX, normalizeTag, takeSuggestedTag, applyPhraseTag, getPhraseTag, TAG_MAX } from './js/flashcards.js';
 import { modules, findModule, navEntries, groupVariants, MODULE_GROUPS } from './js/modules.js';
@@ -886,6 +887,8 @@ async function executePrompt(apiKey, prompt, module, isCurrent, lessonTitle, sou
       const suggestion = takeSuggestedTag(responseText);
       currentResponseText = applyPhraseTag(suggestion.text, normalizeTag(phraseTag) || suggestion.tag);
     }
+    // Corrector: el texto original va delante, para compararlo y guardarlo con la corrección
+    if (module.id === 'corrector' && sourceText) currentResponseText = withOriginalText(sourceText, responseText);
     currentLessonTitle = lessonTitle;
     currentLoadedLesson = null;
     currentSourceText = sourceText;
@@ -914,6 +917,7 @@ async function executePrompt(apiKey, prompt, module, isCurrent, lessonTitle, sou
       const html = processFrenchText(marked.parse(preprocessMarkdown(currentResponseText)));
       dom.outputContent.innerHTML = sanitizeHtml(collapseAnswerSections(html));
     }
+    if (module.id === 'corrector') highlightCorrections(dom.outputContent);
     if (module.id === 'flashcards_frases') showPhraseTagBar();
     // La caja de respuestas solo tiene sentido si hay ejercicios con soluciones (p. ej. un análisis antiguo no las tiene)
     if (module.practice && hasExercises()) showPracticeBox();
@@ -1278,9 +1282,12 @@ async function checkPracticeAnswers() {
 // ==========================================
 // Desde el Traductor (frases) y el Diccionario (palabras) se añaden tarjetas a un mazo personal,
 // creadas con la respuesta ya recibida (sin otra consulta a la IA). Se repasan en
-// Tarjetas de Frases y Tarjetas de Memoria, y se sincronizan como las lecciones.
+// Tarjetas de Memoria (Palabras / Frases) y se sincronizan como las lecciones.
 
 const DECK_MODULE_BY_TYPE = { word: 'flashcards', phrase: 'flashcards_frases' };
+// Nombre visible de cada mazo personal (las tarjetas sueltas que se añaden una a una).
+// Los mazos completos que genera la IA y se guardan como lección están en "Mazos de palabras/frases".
+const DECK_NAMES = { word: 'Mis palabras sueltas', phrase: 'Mis frases sueltas' };
 // Carpeta de Mis Lecciones Guardadas que muestra un mazo personal
 const DECK_FOLDER_PREFIX = '__mazo__';
 
@@ -1310,10 +1317,10 @@ function updateAddCardBtn(type) {
   }
   const card = buildCurrentCard();
   const inDeck = Boolean(card) && getSavedFlashcards().some(c => c.id === card.id);
-  const deckName = getModuleTitle(DECK_MODULE_BY_TYPE[currentCardType]);
+  const deckName = DECK_NAMES[currentCardType];
   btn.classList.remove('hidden');
   btn.classList.toggle('active', inDeck);
-  btn.title = inDeck ? `Ya está en tu mazo de ${deckName}` : `Añadir a mis ${deckName}`;
+  btn.title = inDeck ? `Ya está en ${deckName}` : `Añadir a ${deckName}`;
   btn.innerHTML = `<span class="material-symbols-outlined">${inDeck ? 'library_add_check' : 'library_add'}</span>`;
 }
 
@@ -1371,7 +1378,7 @@ function renderDeckSection(container, type) {
   if (existing) existing.remove();
 
   const cards = getSavedFlashcards().filter(c => c.type === type);
-  const deckTitle = `Mi mazo de ${getModuleTitle(DECK_MODULE_BY_TYPE[type])}`;
+  const deckTitle = DECK_NAMES[type];
   const source = type === 'word' ? 'el Diccionario' : 'el Traductor';
 
   const section = document.createElement('div');
@@ -1379,9 +1386,9 @@ function renderDeckSection(container, type) {
   section.innerHTML = `
     <div class="dict-history-header">
       <span class="dict-history-title">
-        <span class="material-symbols-outlined">style</span> Mi mazo (${cards.length})
+        <span class="material-symbols-outlined">style</span> ${deckTitle} (${cards.length})
       </span>
-      ${cards.length ? '<button type="button" class="deck-review-btn"><span class="material-symbols-outlined">play_arrow</span> Repasar mi mazo</button>' : ''}
+      ${cards.length ? '<button type="button" class="deck-review-btn"><span class="material-symbols-outlined">play_arrow</span> Repasar</button>' : ''}
     </div>
     ${cards.length ? '<div class="dict-history-chips"></div>' : `<p class="dict-empty-history">Aún no tienes tarjetas. Añádelas desde ${source} con el botón <span class="material-symbols-outlined deck-hint-icon">library_add</span>.</p>`}
   `;
@@ -1581,7 +1588,7 @@ function renderSavedLessonsView(selectedModuleFilter = null) {
             folder.innerHTML = `
                 <div class="saved-folder-info">
                     <span class="material-symbols-outlined saved-folder-icon">style</span>
-                    <strong>${escapeHtml(`Mi mazo de ${getModuleTitle(DECK_MODULE_BY_TYPE[d.type])}`)}</strong>
+                    <strong>${escapeHtml(DECK_NAMES[d.type])}</strong>
                 </div>
                 <span class="saved-folder-count">${d.count} ${d.count === 1 ? 'tarjeta' : 'tarjetas'}</span>
             `;
@@ -1841,6 +1848,7 @@ function loadLesson(lesson) {
       const html = marked.parse(preprocessMarkdown(lesson.content));
       dom.outputContent.innerHTML = sanitizeHtml(collapseAnswerSections(processFrenchText(html)));
       if (moduleId === 'flashcards_frases') showPhraseTagBar();
+      if (moduleId === 'corrector') highlightCorrections(dom.outputContent);
     }
     if (findModule(moduleId)?.practice && hasExercises()) showPracticeBox(); else hidePracticeBox();
     
@@ -1913,7 +1921,8 @@ function exportToInteractiveHTML() {
         : (currentModule ? currentModule.title : 'Lección de Francés');
     let lessonTitle = currentLessonTitle || moduleTitle;
 
-    if (currentModule && currentModule.id === 'chat') {
+    // Durante la charla se exporta la conversación; tras "Terminar", el resumen que se muestra
+    if (currentModule && currentModule.id === 'chat' && document.getElementById('chat-messages-box')) {
         const box = document.getElementById('chat-messages-box');
         if (!box || chatHistory.length === 0) {
             alert("Aún no hay mensajes en la conversación para exportar.");
@@ -2157,6 +2166,9 @@ function renderChatInterface(apiKey) {
     dom.outputContent.innerHTML = `
       <div class="chat-container">
         <div class="chat-messages" id="chat-messages-box"></div>
+        <div class="chat-finish-row">
+          <button type="button" id="chat-finish-btn" class="chat-finish-btn hidden"><span class="material-symbols-outlined">flag</span> Terminar y ver mis errores</button>
+        </div>
         <div class="chat-input-bar">
           <input type="text" id="chat-user-input" placeholder="Responde en francés de Quebec...">
           <button id="chat-send-btn" aria-label="Enviar"><span class="material-symbols-outlined">send</span> <span class="chat-send-label">Enviar</span></button>
@@ -2182,6 +2194,9 @@ function renderChatInterface(apiKey) {
     });
     box.scrollTop = box.scrollHeight;
     
+    updateChatFinishBtn();
+    document.getElementById('chat-finish-btn').addEventListener('click', () => finishChat(apiKey));
+
     // Eventos del input
     btn.addEventListener('click', () => sendChatMessage(apiKey));
     input.addEventListener('keydown', (e) => {
@@ -2255,6 +2270,7 @@ Por favor responde a mi último mensaje en francés de Quebec continuando el di�
         box.scrollTop = box.scrollHeight;
         
         if (dom.exportHtmlBtn) dom.exportHtmlBtn.classList.remove('hidden');
+        updateChatFinishBtn();
     } catch(error) {
         if (sessionAtSend !== chatSessionId || currentModule?.id !== 'chat') return;
         // Revertir el mensaje del usuario del historial si la petición falló
@@ -2273,6 +2289,65 @@ Por favor responde a mi último mensaje en francés de Quebec continuando el di�
             input.disabled = false;
             btn.disabled = false;
             input.focus();
+        }
+    }
+}
+
+// "Terminar" solo tiene sentido cuando el estudiante ya escribió algo
+function updateChatFinishBtn() {
+    const finishBtn = document.getElementById('chat-finish-btn');
+    if (finishBtn) finishBtn.classList.toggle('hidden', !chatHistory.some(m => m.role === 'User'));
+}
+
+// Cierra la charla y muestra un resumen de los errores, qué repasar y el vocabulario.
+// El resumen (con la conversación al final) se puede guardar, copiar y exportar como cualquier lección.
+async function finishChat(apiKey) {
+    if (!chatHistory.some(m => m.role === 'User')) return;
+    const sessionAtFinish = chatSessionId;
+    const input = document.getElementById('chat-user-input');
+    const sendBtn = document.getElementById('chat-send-btn');
+    const finishBtn = document.getElementById('chat-finish-btn');
+    [input, sendBtn, finishBtn].forEach(el => { if (el) el.disabled = true; });
+    if (finishBtn) finishBtn.innerHTML = '<span class="material-symbols-outlined">hourglass_top</span> Preparando tu resumen...';
+
+    const history = chatHistory.slice();
+    const topic = currentChatTopic;
+    try {
+        const summary = await generateContent(apiKey, chatSummaryPrompt(history, currentChatLevel, topic));
+        if (sessionAtFinish !== chatSessionId || currentModule?.id !== 'chat') return;
+
+        // La charla termina: los mensajes que aún estén en curso se descartan
+        chatSessionId++;
+        const transcript = history
+            .map(m => m.role === 'AI'
+                ? `**Profesor:** ${m.text}`
+                : `**Tú:** ${escapeHtml(m.text)}`)
+            .join('\n\n');
+        currentResponseText = `${summary.trim()}\n\n### <span class="material-symbols-outlined">forum</span> La conversación\n\n${transcript}`;
+        currentLessonTitle = shortTitle(`Charla: ${topic || 'conversación'}`) || 'Charla';
+        currentLoadedLesson = null;
+        currentSourceText = null;
+
+        if (dom.outputPanel) dom.outputPanel.classList.remove('chat-mode');
+        const html = processFrenchText(marked.parse(preprocessMarkdown(currentResponseText)));
+        dom.outputContent.innerHTML = sanitizeHtml(html);
+        dom.saveBtn.classList.remove('hidden');
+        dom.copyBtn.classList.remove('hidden');
+        if (dom.exportHtmlBtn) dom.exportHtmlBtn.classList.remove('hidden');
+        dom.outputContent.scrollIntoView({ block: 'start' });
+    } catch (error) {
+        if (sessionAtFinish !== chatSessionId || currentModule?.id !== 'chat') return;
+        [input, sendBtn, finishBtn].forEach(el => { if (el) el.disabled = false; });
+        if (finishBtn) finishBtn.innerHTML = '<span class="material-symbols-outlined">flag</span> Terminar y ver mis errores';
+        const box = document.getElementById('chat-messages-box');
+        if (box) {
+            const errBubble = document.createElement('div');
+            errBubble.className = 'chat-bubble ai';
+            errBubble.style.color = 'var(--error-text)';
+            errBubble.style.backgroundColor = 'var(--error)';
+            errBubble.textContent = 'No se pudo preparar el resumen: ' + error.message;
+            box.appendChild(errBubble);
+            box.scrollTop = box.scrollHeight;
         }
     }
 }

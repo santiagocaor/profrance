@@ -142,6 +142,8 @@ export function exportDirectHTML(lessonTitle, moduleTitle, contentHtml, triggerB
     }
     .fr-word:hover { background-color: #fde68a; transform: scale(1.04); }
     .fr-word.glosario-highlight { background-color: #e0e7ff; color: #3730a3; }
+    .fr-word.fr-corrected { background-color: #bbf7d0; color: #14532d; text-decoration: underline 2px #16a34a; text-underline-offset: 3px; }
+    .correction-swatch { background-color: #bbf7d0; color: #14532d; padding: 0.1rem 0.35rem; border-radius: 8px; }
     .fr-sentence-play {
       cursor: pointer;
       font-size: 1.15rem;

@@ -5,7 +5,7 @@ export const flashcardsModule = {
   group: 'tarjetas',
   variantLabel: 'Palabras',
   deckType: 'word',
-  title: 'Tarjetas de Memoria',
+  title: 'Mazos de palabras',
   icon: 'style',
   adaptsToLevel: true,
   description: 'Genera tarjetas de repaso fonético-contextuales.',

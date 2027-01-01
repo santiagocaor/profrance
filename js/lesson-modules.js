@@ -9,7 +9,10 @@ export const KNOWN_MODULE_IDS = new Set(modules.map(m => m.id));
 export const LEGACY_MODULE_TITLES = {
   'Traductor Inteligente': 'traductor',
   'Pronunciador y Fonética': 'pronunciador',
-  'diccionario': 'diccionario'
+  'diccionario': 'diccionario',
+  // Enero 2027: las carpetas de mazos guardados cambiaron de nombre
+  'Tarjetas de Memoria': 'flashcards',
+  'Tarjetas de Frases': 'flashcards_frases'
 };
 
 export function getModuleTitle(moduleId) {
