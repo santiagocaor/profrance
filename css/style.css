@@ -1457,6 +1457,74 @@ body {
   background-color: var(--bg-hover);
 }
 
+.saved-card.active {
+  border-color: var(--md-sys-color-primary);
+  background-color: var(--bg-hover);
+}
+
+.saved-card-info {
+  min-width: 0;
+  flex: 1;
+}
+
+.saved-card-actions {
+  display: flex;
+  gap: 0.25rem;
+  flex-shrink: 0;
+}
+
+.saved-rename-btn {
+  background: transparent;
+  border: none;
+  cursor: pointer;
+  color: var(--text-secondary);
+  padding: 4px;
+  border-radius: 50%;
+  transition: color 0.2s;
+}
+
+.saved-rename-btn:hover {
+  color: var(--md-sys-color-primary);
+}
+
+.saved-rename-input {
+  width: 100%;
+  max-width: 32rem;
+  font: inherit;
+  font-weight: 600;
+  padding: 0.3rem 0.5rem;
+  border: 1px solid var(--md-sys-color-primary);
+  border-radius: 8px;
+  background: var(--panel-bg);
+  color: var(--text-primary);
+}
+
+.saved-search {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin-bottom: 1rem;
+  padding: 0.5rem 0.9rem;
+  border: 1px solid var(--border-color);
+  border-radius: 999px;
+  background: var(--bg-color);
+  color: var(--text-secondary);
+}
+
+.saved-search:focus-within {
+  border-color: var(--md-sys-color-primary);
+}
+
+.saved-search input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  font: inherit;
+  color: var(--text-primary);
+  outline: none;
+}
+
 .saved-delete-btn {
   background: transparent;
   border: none;

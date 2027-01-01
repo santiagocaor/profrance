@@ -88,3 +88,65 @@ test.describe('Módulo de cada lección', () => {
     await expect.poll(async () => (await app.lessons())[0]?.moduleId).toBe('dialogo');
   });
 });
+
+test.describe('Mis Lecciones Guardadas', () => {
+  const lesson = (i, title, content, moduleId = 'traductor', module = 'Traductor') =>
+    ({ id: String(1700000000000 + i * 1000), title, module, moduleId, content });
+
+  test('las lecciones más nuevas aparecen primero', async ({ app, page }) => {
+    await seedLessons(page, [lesson(1, 'Vieja', 'a'), lesson(3, 'Nueva', 'c'), lesson(2, 'Media', 'b')]);
+    await openFolder(app, page, 'Traductor');
+    await expect(page.locator('.saved-card-title')).toHaveText(['Nueva', 'Media', 'Vieja']);
+  });
+
+  test('el buscador encuentra por título y contenido en todas las carpetas, sin importar acentos', async ({ app, page }) => {
+    await seedLessons(page, [
+      lesson(1, 'Pedir un café', '### Traducción\n<span class="fr-click">Un café, s\'il vous plaît.</span>'),
+      lesson(2, 'Pasado compuesto', '### Passé composé\nSe forma con avoir o être.', 'gramatica', 'Decodificador de Gramática'),
+      lesson(3, 'Otra cosa', 'nada que ver')
+    ]);
+    await app.openModule('saved_lessons');
+    const search = page.getByRole('searchbox', { name: 'Buscar en las lecciones guardadas' });
+
+    await search.fill('passe compose');
+    await expect(page.locator('.saved-card-title')).toHaveText(['Pasado compuesto']);
+    await expect(page.locator('.saved-card')).toContainText('Decodificador de Gramática');
+    await expect(search).toBeFocused();
+
+    await search.fill('plait');
+    await expect(page.locator('.saved-card-title')).toHaveText(['Pedir un café']);
+
+    await search.fill('xyz');
+    await expect(page.getByText('No hay lecciones que coincidan')).toBeVisible();
+
+    await search.fill('');
+    await expect(page.locator('.saved-folder')).toHaveCount(2);
+  });
+
+  test('cambiar el nombre de una lección lo guarda y lo sube a la nube', async ({ app, gemini, page }) => {
+    await app.login('A');
+    gemini.reply('### Traducción\nBonjour');
+    await app.generate('traductor', 'input_texto', 'hola');
+    await app.clickButton('save-btn');
+
+    await openFolder(app, page, 'Traductor');
+    await page.locator('.saved-rename-btn').click();
+    const input = page.getByRole('textbox', { name: 'Nuevo nombre de la lección' });
+    await input.fill('Saludos básicos');
+    await input.press('Enter');
+
+    await expect(page.locator('.saved-card-title')).toHaveText(['Saludos básicos']);
+    expect((await app.lessons())[0].title).toBe('Saludos básicos');
+    await expect.poll(async () => (await app.serverDocs('users/A/saved_lessons'))[0]?.title).toBe('Saludos básicos');
+  });
+
+  test('Escape cancela el cambio de nombre', async ({ app, page }) => {
+    await seedLessons(page, [lesson(1, 'Original', 'a')]);
+    await openFolder(app, page, 'Traductor');
+    await page.locator('.saved-rename-btn').click();
+    const input = page.getByRole('textbox', { name: 'Nuevo nombre de la lección' });
+    await input.fill('Otro');
+    await input.press('Escape');
+    await expect(page.locator('.saved-card-title')).toHaveText(['Original']);
+  });
+});
