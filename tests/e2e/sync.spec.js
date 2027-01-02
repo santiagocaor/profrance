@@ -13,6 +13,24 @@ async function saveLesson(app, gemini, text) {
 
 const contents = (items) => items.map(i => i.content);
 
+const syncStatus = (page) => page.locator('#cloud-sync-status');
+
+/** Cuota simulada por tamaño (como la de los navegadores): solo quedan `room` caracteres libres */
+async function limitStorage(page, room) {
+  await page.evaluate((room) => {
+    const used = () => Object.keys(localStorage).reduce((n, k) => n + k.length + localStorage.getItem(k).length, 0);
+    const limit = used() + room;
+    const realSet = Storage.prototype.setItem;
+    window.__quotaOn = true;
+    Storage.prototype.setItem = function (key, value) {
+      const current = localStorage.getItem(key);
+      const delta = key.length + String(value).length - (current === null ? 0 : key.length + current.length);
+      if (window.__quotaOn && used() + delta > limit) throw new DOMException('Quota exceeded', 'QuotaExceededError');
+      return realSet.call(this, key, value);
+    };
+  }, room);
+}
+
 test.describe('Sincronización con la nube', () => {
   test('una escritura rechazada por el servidor no borra la lección local y se reintenta al volver a entrar', async ({ app, gemini, page }) => {
     await app.login('A');
@@ -172,6 +190,76 @@ test.describe('Sincronización con la nube', () => {
     await app.login('A');
     await expect.poll(async () => contents(await app.lessons())).toEqual([expect.stringContaining('Lección de A')]);
     expect(await page.evaluate(() => JSON.parse(localStorage.getItem('savedFlashcards')).length)).toBe(cards.length);
+  });
+
+  test('si no se pueden apartar los datos de otra cuenta, la nueva sesión no los ve, ni guarda ni sube nada', async ({ app, gemini, page }) => {
+    // Datos de trabajo de A que no se apartaron al cerrar sesión (p. ej. la sesión caducó)
+    const lessonA = { id: '1700000000000', title: 'De A', content: 'lección de A '.padEnd(800, 'x'), module: 'Traductor' };
+    const wordA = { id: 'chat', entrada_original: 'chat', palabra_raiz: 'chat', data: { palabra_raiz: 'chat' }, isFavorite: false };
+    await page.evaluate(({ lessonA, wordA }) => {
+      localStorage.setItem('localDataOwner', 'A');
+      localStorage.setItem('savedLessons', JSON.stringify([lessonA]));
+      localStorage.setItem('savedDictionaryWords', JSON.stringify([wordA]));
+    }, { lessonA, wordA });
+    const before = await page.evaluate(() => ({ ...localStorage }));
+    // No cabe la copia apartada de las lecciones
+    await limitStorage(page, 200);
+
+    await app.login('B');
+    await expect(syncStatus(page)).toContainText('Sincronización desactivada');
+    await app.openModule('saved_lessons');
+    await expect(app.output()).not.toContainText('lección de A');
+
+    // Consultar la palabra de A y marcarla como favorita, guardar una lección y añadir una tarjeta
+    gemini.reply(JSON.stringify({ entrada_original: 'chat', palabra_raiz: 'chat', traducciones: [{ significado: 'gato' }] }));
+    await app.generate('diccionario', 'input_palabra', 'chat');
+    await app.clickButton('favorite-btn');
+    await saveLesson(app, gemini, 'Lección de B');
+    await app.clickButton('add-card-btn');
+    await page.waitForTimeout(150);
+
+    for (const list of ['saved_lessons', 'dictionary', 'flashcards']) {
+      expect(await app.serverDocs(`users/B/${list}`), `nada sube a la nube de B (${list})`).toEqual([]);
+    }
+    // Los datos de A siguen intactos en el dispositivo
+    const after = await page.evaluate(() => ({ ...localStorage }));
+    for (const key of ['localDataOwner', 'savedLessons', 'savedDictionaryWords', 'savedFlashcards']) {
+      expect(after[key], key).toEqual(before[key]);
+    }
+  });
+
+  test('el indicador dice "Sincronizado" solo cuando no queda nada por subir', async ({ app, gemini, page }) => {
+    await app.login('A');
+    await expect(syncStatus(page)).toContainText('Sincronizado con la nube');
+
+    gemini.reply('### Traducción\nBonjour');
+    await app.generate('traductor', 'input_texto', 'hola');
+    // Justo al guardar, la subida está en curso
+    const statusOnSave = await page.evaluate(() => {
+      document.getElementById('save-btn').click();
+      return document.getElementById('cloud-sync-status').textContent;
+    });
+    expect(statusOnSave).toContain('Sincronizando');
+    await expect(syncStatus(page)).toContainText('Sincronizado con la nube');
+    expect(await app.serverDocs(LESSONS_A)).toHaveLength(1);
+  });
+
+  test('si una subida falla, el indicador avisa de que hay cambios sin guardar en la nube', async ({ app, gemini, page }) => {
+    await app.login('A');
+    await expect(syncStatus(page)).toContainText('Sincronizado con la nube');
+    await page.evaluate((p) => window.__fb.rejectPaths.add(p), LESSONS_A);
+
+    await saveLesson(app, gemini, 'Lección rechazada');
+    await expect(syncStatus(page)).toContainText('Hay cambios sin guardar en la nube');
+    // Sigue avisando aunque lleguen más datos del servidor (p. ej. del diccionario)
+    await page.evaluate(() => window.__fb.serverDelete('users/A/dictionary', 'nada'));
+    await page.waitForTimeout(100);
+    await expect(syncStatus(page)).toContainText('Hay cambios sin guardar en la nube');
+
+    // Otra cuenta empieza de cero
+    await app.logout();
+    await app.login('B');
+    await expect(syncStatus(page)).toContainText('Sincronizado con la nube');
   });
 
   test('si se interrumpe un traslado, la cuenta recupera lo apartado al volver a entrar', async ({ app, page }) => {

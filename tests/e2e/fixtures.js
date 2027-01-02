@@ -23,7 +23,7 @@ const CONTENT_TYPES = {
 
 /**
  * Simulado de la API de Gemini.
- * - reply(text): respuestas correctas con ese texto
+ * - reply(text, { finishReason }): respuestas correctas con ese texto (y ese motivo de finalización)
  * - fail(status, message): responde siempre con ese error HTTP
  * - failOnce(status, message?): un error (HTML, o JSON si hay mensaje) y después respuestas correctas
  * - hang(): nunca responde (para probar el tiempo máximo)
@@ -39,8 +39,9 @@ function createGeminiMock() {
     models: [],
     retired: [],
     _text: '',
+    _finishReason: undefined,
     _mode: { type: 'ok' },
-    reply(text) { this._text = text; this._mode = { type: 'ok' }; },
+    reply(text, { finishReason } = {}) { this._text = text; this._finishReason = finishReason; this._mode = { type: 'ok' }; },
     fail(status, message = `HTTP ${status}`) { this._mode = { type: 'fail', status, message }; },
     failOnce(status, message) { this._mode = { type: 'failOnce', status, message }; },
     hang() { this._mode = { type: 'hang' }; },
@@ -48,6 +49,7 @@ function createGeminiMock() {
       const req = route.request();
       this.calls.push({ method: req.method(), url: req.url(), headers: await req.allHeaders(), body: req.postData() });
       const text = this._text;
+      const finishReason = this._finishReason;
       if (this.delayMs) await new Promise(r => setTimeout(r, this.delayMs));
 
       if (req.method() === 'GET') {
@@ -71,7 +73,7 @@ function createGeminiMock() {
       }
       return route.fulfill({
         contentType: 'application/json',
-        body: JSON.stringify({ candidates: [{ content: { parts: [{ text }] } }] })
+        body: JSON.stringify({ candidates: [{ content: { parts: [{ text }] }, ...(finishReason && { finishReason }) }] })
       });
     }
   };

@@ -103,7 +103,7 @@ function toSyncSnapshot(snapshot, sortFn) {
   return { docs, fromCache: snapshot.metadata.fromCache };
 }
 
-export function subscribeToCloudDictionary(userId, callback) {
+export function subscribeToCloudDictionary(userId, callback, onError) {
   if (!userId) return () => {};
   const q = query(
     collection(db, "users", userId, "dictionary")
@@ -114,6 +114,7 @@ export function subscribeToCloudDictionary(userId, callback) {
     callback(toSyncSnapshot(snapshot, (a, b) => new Date(b.updatedAt || 0) - new Date(a.updatedAt || 0)));
   }, (error) => {
     console.error("Error en la sincronización en tiempo real del diccionario:", error);
+    if (onError) onError(error);
   });
 }
 
@@ -136,7 +137,7 @@ export async function deleteLessonFromCloud(userId, lessonId) {
   await deleteDoc(docRef);
 }
 
-export function subscribeToCloudLessons(userId, callback) {
+export function subscribeToCloudLessons(userId, callback, onError) {
   if (!userId) return () => {};
   const q = query(
     collection(db, "users", userId, "saved_lessons")
@@ -146,6 +147,7 @@ export function subscribeToCloudLessons(userId, callback) {
     callback(toSyncSnapshot(snapshot, (a, b) => parseInt(b.id || 0, 10) - parseInt(a.id || 0, 10)));
   }, (error) => {
     console.error("Error en la sincronización en tiempo real de lecciones:", error);
+    if (onError) onError(error);
   });
 }
 
@@ -168,7 +170,7 @@ export async function deleteFlashcardFromCloud(userId, cardId) {
   await deleteDoc(docRef);
 }
 
-export function subscribeToCloudFlashcards(userId, callback) {
+export function subscribeToCloudFlashcards(userId, callback, onError) {
   if (!userId) return () => {};
   const q = query(collection(db, "users", userId, "flashcards"));
   return onSnapshot(q, { includeMetadataChanges: true }, (snapshot) => {
@@ -176,5 +178,6 @@ export function subscribeToCloudFlashcards(userId, callback) {
     callback(toSyncSnapshot(snapshot, (a, b) => new Date(b.updatedAt || 0) - new Date(a.updatedAt || 0)));
   }, (error) => {
     console.error("Error en la sincronización en tiempo real de las tarjetas:", error);
+    if (onError) onError(error);
   });
 }

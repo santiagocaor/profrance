@@ -12,7 +12,25 @@ export const LOCAL_OWNER_KEY = 'localDataOwner';
 
 export const stashKey = (baseKey, uid) => `${baseKey}__${uid}`;
 
+// Si no se pudieron separar los datos de otra cuenta (almacenamiento lleno), el espacio de trabajo
+// sigue siendo de esa cuenta: mientras tanto la sesión actual no lo ve ni lo cambia.
+let localDataLocked = false;
+export const isLocalDataLocked = () => localDataLocked;
+
+export class LocalDataLockedError extends Error {
+  constructor() {
+    super('Los datos locales de este dispositivo son de otra cuenta y no se pueden modificar en esta sesión.');
+    this.name = 'LocalDataLockedError';
+  }
+}
+
+function writeList(key, items) {
+  if (localDataLocked) throw new LocalDataLockedError();
+  localStorage.setItem(key, JSON.stringify(items));
+}
+
 export function getSavedLessons() {
+    if (localDataLocked) return [];
     try {
         const saved = localStorage.getItem(LESSONS_KEY);
         const parsed = saved ? JSON.parse(saved) : [];
@@ -24,6 +42,7 @@ export function getSavedLessons() {
 }
 
 export function getSavedDictionaryWords() {
+  if (localDataLocked) return [];
   try {
     const saved = localStorage.getItem(DICT_KEY);
     const parsed = saved ? JSON.parse(saved) : [];
@@ -34,16 +53,21 @@ export function getSavedDictionaryWords() {
   }
 }
 
+export function setSavedLessons(lessons) {
+  writeList(LESSONS_KEY, lessons);
+}
+
 export function setSavedDictionaryWords(words) {
-  localStorage.setItem(DICT_KEY, JSON.stringify(words));
+  writeList(DICT_KEY, words);
 }
 
 export function getSavedFlashcards() {
+  if (localDataLocked) return [];
   return readJsonArray(FLASHCARDS_KEY);
 }
 
 export function setSavedFlashcards(cards) {
-  localStorage.setItem(FLASHCARDS_KEY, JSON.stringify(cards));
+  writeList(FLASHCARDS_KEY, cards);
 }
 
 // Registro de IDs ya sincronizados con Firestore por usuario para no resucitar elementos eliminados en otros dispositivos
@@ -154,6 +178,11 @@ function restoreStashFor(uid, { setOwner = false } = {}) {
 
 // Prepara el espacio de trabajo local para la cuenta `uid`. Devuelve false si no es seguro sincronizar.
 export function adoptLocalDataFor(uid) {
+  localDataLocked = !prepareLocalDataFor(uid);
+  return !localDataLocked;
+}
+
+function prepareLocalDataFor(uid) {
   const owner = localStorage.getItem(LOCAL_OWNER_KEY);
   if (owner === uid) {
     // Recupera lo que haya quedado apartado tras un traslado interrumpido
@@ -171,6 +200,8 @@ export function adoptLocalDataFor(uid) {
 
 // Al cerrar sesión, los datos de la cuenta se apartan para que no se mezclen con los de otra cuenta
 export function releaseLocalData() {
+  // Sin sesión el espacio de trabajo vuelve a estar disponible (como antes de iniciarla)
+  localDataLocked = false;
   const owner = localStorage.getItem(LOCAL_OWNER_KEY);
   if (!owner) return;
   if (stashLocalDataFor(owner)) {
@@ -240,29 +271,85 @@ export function pickDefined(obj, keys) {
   return out;
 }
 
+// ==========================================
+// ESTADO DE LAS ESCRITURAS EN LA NUBE
+// ==========================================
+// El indicador "Sincronizado con la nube" solo debe aparecer si no queda nada por subir: se
+// cuentan las escrituras en curso y las que fallaron (o que no caben en la nube) en esta sesión.
+const cloudWrites = { pending: 0, failed: 0, generation: 0 };
+const cloudWriteListeners = new Set();
+
+export function cloudWriteStatus() {
+  return { pending: cloudWrites.pending, failed: cloudWrites.failed };
+}
+
+export function onCloudWriteStatusChange(callback) {
+  cloudWriteListeners.add(callback);
+  return () => cloudWriteListeners.delete(callback);
+}
+
+function notifyCloudWrites() {
+  const status = cloudWriteStatus();
+  cloudWriteListeners.forEach(cb => cb(status));
+}
+
+// Al cambiar de cuenta se empieza de cero; lo que termine de una sesión anterior ya no cuenta
+export function resetCloudWriteStatus() {
+  cloudWrites.generation++;
+  cloudWrites.pending = 0;
+  cloudWrites.failed = 0;
+  notifyCloudWrites();
+}
+
+export function markCloudWriteFailed() {
+  cloudWrites.failed++;
+  notifyCloudWrites();
+}
+
+// Sigue una escritura (subida o borrado) hasta que el servidor la confirma o la rechaza
+export function trackCloudWrite(promise, errorMessage) {
+  const generation = cloudWrites.generation;
+  cloudWrites.pending++;
+  notifyCloudWrites();
+  return Promise.resolve(promise).then(
+    () => {},
+    (e) => {
+      console.error(errorMessage, e);
+      if (generation === cloudWrites.generation) cloudWrites.failed++;
+    }
+  ).finally(() => {
+    if (generation !== cloudWrites.generation) return;
+    cloudWrites.pending--;
+    notifyCloudWrites();
+  });
+}
+
 export function uploadLesson(uid, lesson) {
   if (!isLessonUploadable(lesson)) {
     console.warn(`La lección "${lesson.title}" excede los límites de la nube; se conserva solo en este dispositivo.`);
+    markCloudWriteFailed();
     return;
   }
   const payload = pickDefined(lesson, ['id', 'title', 'content', 'module', 'moduleId', 'updatedAt']);
-  saveLessonToCloud(uid, payload).catch(e => console.error("Error guardando lección en la nube:", e));
+  trackCloudWrite(saveLessonToCloud(uid, payload), "Error guardando lección en la nube:");
 }
 
 export function uploadDictionaryWord(uid, wordItem) {
   if (!isValidDocId(wordItem.id, 150)) {
     console.warn(`ID de palabra no válido para la nube: ${wordItem.id}`);
+    markCloudWriteFailed();
     return;
   }
   const payload = pickDefined(wordItem, ['id', 'entrada_original', 'palabra_raiz', 'data', 'isFavorite', 'updatedAt']);
-  saveDictionaryWordToCloud(uid, payload).catch(e => console.error("Error guardando palabra en la nube:", e));
+  trackCloudWrite(saveDictionaryWordToCloud(uid, payload), "Error guardando palabra en la nube:");
 }
 
 export function uploadFlashcard(uid, card) {
   if (!isValidCard(card)) {
     console.warn(`La tarjeta "${card && card.fr}" excede los límites de la nube; se conserva solo en este dispositivo.`);
+    markCloudWriteFailed();
     return;
   }
   const payload = pickDefined(card, FLASHCARD_FIELDS);
-  saveFlashcardToCloud(uid, payload).catch(e => console.error("Error guardando tarjeta en la nube:", e));
+  trackCloudWrite(saveFlashcardToCloud(uid, payload), "Error guardando tarjeta en la nube:");
 }

@@ -104,6 +104,23 @@ export function thinkingConfigFor(model) {
   return null;
 }
 
+// Motivos de finalización de Gemini: STOP es el fin natural; sin motivo (o "sin especificar") no hay
+// indicio de corte. Cualquier otro valor significa que la respuesta se interrumpió.
+export function isIncompleteFinish(finishReason) {
+  return Boolean(finishReason) && finishReason !== 'STOP' && finishReason !== 'FINISH_REASON_UNSPECIFIED';
+}
+
+function incompleteMessage(finishReason, hasText) {
+  const prefix = hasText ? 'La respuesta de Gemini quedó incompleta' : 'La respuesta fue interrumpida';
+  if (finishReason === 'MAX_TOKENS') {
+    return `${prefix}: alcanzó el largo máximo permitido. Prueba con un texto más corto o pide menos contenido.`;
+  }
+  if (['SAFETY', 'PROHIBITED_CONTENT', 'BLOCKLIST', 'SPII', 'IMAGE_SAFETY'].includes(finishReason)) {
+    return `${prefix}: la cortó el filtro de seguridad (${finishReason}). Intenta reformular tu solicitud.`;
+  }
+  return `${prefix} (${finishReason}). Intenta de nuevo.`;
+}
+
 async function requestModel(apiKey, model, prompt, { responseMimeType } = {}) {
   const generationConfig = { temperature: 0.7 };
   if (responseMimeType) generationConfig.responseMimeType = responseMimeType;
@@ -160,11 +177,14 @@ async function requestModel(apiKey, model, prompt, { responseMimeType } = {}) {
     .filter(part => typeof part?.text === 'string' && !part.thought)
     .map(part => part.text)
     .join('');
+  // Solo STOP indica que el modelo terminó. Con otro motivo (MAX_TOKENS, SAFETY...) el texto puede
+  // llegar a medias: no se da por bueno, para que no se muestre ni se guarde como si estuviera completo.
+  const finishReason = candidate.finishReason;
+  if (isIncompleteFinish(finishReason)) {
+    throw new GeminiError(incompleteMessage(finishReason, Boolean(text)));
+  }
   if (!text) {
-    const finishReason = candidate.finishReason;
-    throw new GeminiError(finishReason && finishReason !== 'STOP'
-      ? `La respuesta fue interrumpida: ${finishReason}`
-      : 'La API devolvió una respuesta vacía. Intenta de nuevo.');
+    throw new GeminiError('La API devolvió una respuesta vacía. Intenta de nuevo.');
   }
   return text;
 }
