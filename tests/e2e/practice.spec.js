@@ -81,6 +81,25 @@ test.describe('Ejercicios: respuestas ocultas y corrección', () => {
     await expect(app.output()).not.toContainText('1/2');
   });
 
+  test('en la corrección se escuchan las palabras y las frases', async ({ app, gemini, page }) => {
+    gemini.reply(QUIZ);
+    await app.generate('gramatica', 'input_regla', 'el verbo vouloir');
+    gemini.reply(CORRECCION);
+    await page.fill('#practice-answers', '1. Je veux un café.\n2. J\'habite Montréal.');
+    await app.clickButton('practice-check-btn');
+    await expect(page.locator('#practice-result')).toContainText('1/2');
+
+    await page.evaluate(() => {
+      window.__spoken = [];
+      window.speechSynthesis.getVoices = () => [{ lang: 'en-US', name: 'test' }];
+      window.speechSynthesis.speak = (u) => window.__spoken.push(u.text);
+    });
+    const result = page.locator('#practice-result');
+    await result.locator('.fr-word', { hasText: 'Montréal' }).click();
+    await result.locator('.fr-sentence-play').first().click();
+    await expect.poll(() => page.evaluate(() => window.__spoken)).toEqual(['Montréal', "J'habite à Montréal."]);
+  });
+
   test('sin respuestas escritas no se llama a la IA', async ({ app, gemini, page }) => {
     gemini.reply(QUIZ);
     await app.generate('gramatica', 'input_regla', 'el verbo vouloir');

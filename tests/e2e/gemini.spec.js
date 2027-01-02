@@ -61,6 +61,22 @@ test.describe('Cliente de Gemini', () => {
     expect(gemini.calls).toHaveLength(1);
   });
 
+  test('una respuesta cortada por el límite de longitud no se da por completa ni se puede guardar', async ({ app, gemini, page }) => {
+    gemini.reply('### Traducción\nBonjour tout le', { finishReason: 'MAX_TOKENS' });
+    await app.generate('traductor', 'input_texto', 'hola a todos');
+
+    await expect(app.output()).toContainText('quedó incompleta');
+    await expect(app.output()).not.toContainText('Bonjour tout le');
+    await expect(page.locator('#save-btn')).toBeHidden();
+    expect(gemini.calls).toHaveLength(1);
+  });
+
+  test('una respuesta que termina con STOP se acepta', async ({ app, gemini }) => {
+    gemini.reply('### Traducción\nBonjour tout le monde', { finishReason: 'STOP' });
+    await app.generate('traductor', 'input_texto', 'hola a todos');
+    await expect(app.output()).toContainText('Bonjour tout le monde');
+  });
+
   test('un 503 prueba los tres modelos antes de rendirse', async ({ app, gemini }) => {
     gemini.fail(503);
     await app.generate('traductor', 'input_texto', 'hola');

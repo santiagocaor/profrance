@@ -3,7 +3,7 @@ import { makeKeyboardButton } from './js/a11y.js';
 import { escapeHtml, sanitizeHtml, toPlainText, cleanFrenchWord, cleanAndParseJSON, preprocessMarkdown, processFrenchText, collapseAnswerSections } from './js/html.js';
 import { LEVELS, levelInstruction, practiceCheckPrompt, chatSummaryPrompt } from './js/prompts.js';
 import { showButtonFeedback } from './js/ui.js';
-import { LESSONS_KEY, DICT_KEY, FLASHCARDS_KEY, getSavedFlashcards, setSavedFlashcards, uploadFlashcard, getSavedLessons, getSavedDictionaryWords, setSavedDictionaryWords, getSyncedIds, setSyncedIds, adoptLocalDataFor, releaseLocalData, reconcileWithCloud, isValidDocId, makeDictionaryId, uploadLesson, uploadDictionaryWord } from './js/storage.js';
+import { LESSONS_KEY, DICT_KEY, FLASHCARDS_KEY, getSavedFlashcards, setSavedFlashcards, uploadFlashcard, getSavedLessons, getSavedDictionaryWords, setSavedDictionaryWords, getSyncedIds, setSyncedIds, setSavedLessons, isLocalDataLocked, trackCloudWrite, cloudWriteStatus, onCloudWriteStatusChange, resetCloudWriteStatus, adoptLocalDataFor, releaseLocalData, reconcileWithCloud, isValidDocId, makeDictionaryId, uploadLesson, uploadDictionaryWord } from './js/storage.js';
 import { getModuleTitle, resolveLessonModuleId, lessonFolderName } from './js/lesson-modules.js';
 import { setAudioRate, speakText } from './js/audio.js';
 import { pickFrenchVoice, frenchVoices, getPreferredVoiceName, setPreferredVoiceName, voiceLabel, voiceRegion } from './js/voices.js';
@@ -78,7 +78,11 @@ let currentChatLevel = '';
 let currentChatTopic = '';
 let chatSessionId = 0;
 let pronunciadorAudioRate = 1.0;
-let currentUser = null;
+// uid de la cuenta con la que se sincroniza. Es null sin sesión y también cuando no se pudieron
+// separar los datos locales de otra cuenta: entonces no se sube ni se borra nada de la nube.
+let syncUid = null;
+// Estado de la sesión de sincronización que muestra el indicador (null sin sesión)
+let cloudSession = null;
 let unsubscribeCloudSync = null;
 let unsubscribeDictSync = null;
 let unsubscribeFlashcardSync = null;
@@ -334,12 +338,18 @@ function setupAuth() {
     });
   }
 
+  onCloudWriteStatusChange(renderSyncStatus);
+
   onAuthChange((user) => {
-    currentUser = user;
     const newUid = user ? user.uid : null;
     if (newUid !== sessionUid) {
       const previousUid = sessionUid;
       sessionUid = newUid;
+      // Nada sigue sincronizando con la cuenta anterior, y el indicador empieza de cero
+      stopCloudSync();
+      syncUid = null;
+      cloudSession = null;
+      resetCloudWriteStatus();
       if (previousUid) {
         // Se cerró sesión o se cambió de cuenta: nada de lo que hay en pantalla ni de lo que esté
         // en curso pertenece a la nueva sesión (respuestas, chat, botón de guardar...)
@@ -349,6 +359,9 @@ function setupAuth() {
         // en una cuenta distinta de la que las pidió
         cancelActiveRequest();
       }
+    } else if (user && cloudSession) {
+      // La misma cuenta ya está sincronizando (p. ej. se renovó el token): no hay que rehacer nada
+      return;
     }
     if (user) {
       if (dom.authLoggedOut) dom.authLoggedOut.classList.add('hidden');
@@ -356,30 +369,35 @@ function setupAuth() {
       if (dom.userAvatar) dom.userAvatar.src = user.photoURL || 'icon-192.png';
       if (dom.userName) dom.userName.textContent = user.displayName || user.email || 'Usuario';
 
-      if (dom.cloudSyncStatus) {
-        dom.cloudSyncStatus.classList.add('syncing');
-        dom.cloudSyncStatus.innerHTML = `
-          <span class="material-symbols-outlined sync-icon">sync</span>
-          <span class="sync-text">Sincronizando...</span>
-        `;
-      }
+      cloudSession = { uid: user.uid, blocked: false, listenError: false, serverLists: new Set() };
+      renderSyncStatus();
 
-      // Separar los datos locales por cuenta antes de sincronizar (evita mezclar cuentas en un dispositivo compartido)
+      // Separar los datos locales por cuenta antes de sincronizar (evita mezclar cuentas en un dispositivo compartido).
+      // Si no se puede, los datos de la otra cuenta quedan ocultos e intactos, y en esta sesión no se
+      // guarda ni se sube nada (syncUid sigue en null).
       if (!adoptLocalDataFor(user.uid)) {
-        if (dom.cloudSyncStatus) {
-          dom.cloudSyncStatus.classList.remove('syncing');
-          dom.cloudSyncStatus.innerHTML = `
-            <span class="material-symbols-outlined sync-icon">cloud_off</span>
-            <span class="sync-text">Sincronización desactivada</span>
-          `;
-        }
-        alert("No se pudieron separar los datos locales de otra cuenta (almacenamiento lleno). La sincronización queda desactivada en esta sesión para no mezclar datos entre cuentas.");
+        cloudSession.blocked = true;
+        renderSyncStatus();
+        refreshLocalDataViews();
+        alert("No se pudieron separar los datos locales de otra cuenta (almacenamiento lleno). Para no mezclar datos entre cuentas, en esta sesión no se puede guardar nada ni sincronizar. Libera espacio en el navegador y vuelve a iniciar sesión.");
         return;
       }
+      syncUid = user.uid;
       refreshLocalDataViews();
 
+      const session = cloudSession;
+      const onServerData = (list, syncSnapshot) => {
+        if (syncSnapshot.fromCache || session !== cloudSession) return;
+        session.serverLists.add(list);
+        renderSyncStatus();
+      };
+      const onListenError = () => {
+        if (session !== cloudSession) return;
+        session.listenError = true;
+        renderSyncStatus();
+      };
+
       // 1. Sincronizar en tiempo real las lecciones de la nube (sin perder pendientes ni resucitar borrados)
-      if (unsubscribeCloudSync) unsubscribeCloudSync();
       let lessonsUploadDone = false;
       const lessonsSyncedKey = `syncedLessonIds_${user.uid}`;
       unsubscribeCloudSync = subscribeToCloudLessons(user.uid, (syncSnapshot) => {
@@ -403,10 +421,10 @@ function setupAuth() {
             renderSavedLessonsView();
           }
         }
-      });
+        onServerData('lessons', syncSnapshot);
+      }, onListenError);
 
       // 2. Sincronizar en tiempo real el vocabulario del diccionario
-      if (unsubscribeDictSync) unsubscribeDictSync();
       let dictUploadDone = false;
       const dictSyncedKey = `syncedDictIds_${user.uid}`;
       unsubscribeDictSync = subscribeToCloudDictionary(user.uid, (syncSnapshot) => {
@@ -432,18 +450,10 @@ function setupAuth() {
             updateFavoriteBtnUI();
           }
         }
-
-        if (dom.cloudSyncStatus) {
-          dom.cloudSyncStatus.classList.remove('syncing');
-          dom.cloudSyncStatus.innerHTML = `
-            <span class="material-symbols-outlined sync-icon">cloud_done</span>
-            <span class="sync-text">Sincronizado con la nube</span>
-          `;
-        }
-      });
+        onServerData('dictionary', syncSnapshot);
+      }, onListenError);
 
       // 3. Sincronizar en tiempo real el mazo personal de tarjetas
-      if (unsubscribeFlashcardSync) unsubscribeFlashcardSync();
       let flashcardsUploadDone = false;
       const flashcardsSyncedKey = `syncedFlashcardIds_${user.uid}`;
       unsubscribeFlashcardSync = subscribeToCloudFlashcards(user.uid, (syncSnapshot) => {
@@ -467,28 +477,70 @@ function setupAuth() {
           if (currentModule && currentModule.id === 'saved_lessons') renderSavedLessonsView(savedFolderShown);
           updateAddCardBtn(currentCardType);
         }
-      });
+        onServerData('flashcards', syncSnapshot);
+      }, onListenError);
 
     } else {
       if (dom.authLoggedOut) dom.authLoggedOut.classList.remove('hidden');
       if (dom.authLoggedIn) dom.authLoggedIn.classList.add('hidden');
-      if (unsubscribeCloudSync) {
-        unsubscribeCloudSync();
-        unsubscribeCloudSync = null;
-      }
-      if (unsubscribeDictSync) {
-        unsubscribeDictSync();
-        unsubscribeDictSync = null;
-      }
-      if (unsubscribeFlashcardSync) {
-        unsubscribeFlashcardSync();
-        unsubscribeFlashcardSync = null;
-      }
       // Apartar los datos de la cuenta que cerró sesión (no quedan visibles ni se suben a otra cuenta)
       releaseLocalData();
       refreshLocalDataViews();
     }
   });
+}
+
+function stopCloudSync() {
+  [unsubscribeCloudSync, unsubscribeDictSync, unsubscribeFlashcardSync].forEach(unsubscribe => {
+    if (unsubscribe) unsubscribe();
+  });
+  unsubscribeCloudSync = null;
+  unsubscribeDictSync = null;
+  unsubscribeFlashcardSync = null;
+}
+
+// Indicador de la barra lateral. "Sincronizado" solo cuando las tres listas llegaron del servidor
+// y no queda ninguna escritura en curso ni fallida en esta sesión.
+const SYNCED_LIST_COUNT = 3;
+function renderSyncStatus() {
+  const el = dom.cloudSyncStatus;
+  if (!el || !cloudSession) return;
+  const { pending, failed } = cloudWriteStatus();
+  let icon = 'cloud_done';
+  let text = 'Sincronizado con la nube';
+  let title = 'Todo lo guardado en este dispositivo está también en la nube.';
+  let state = 'ok';
+  if (cloudSession.blocked) {
+    icon = 'cloud_off';
+    text = 'Sincronización desactivada';
+    title = 'El almacenamiento del navegador está lleno: en esta sesión no se guarda ni se sincroniza nada.';
+    state = 'error';
+  } else if (failed > 0 || cloudSession.listenError) {
+    icon = 'cloud_off';
+    text = 'Hay cambios sin guardar en la nube';
+    title = 'Algunos cambios no se pudieron subir a la nube y solo están en este dispositivo. Revisa tu conexión y vuelve a iniciar sesión.';
+    state = 'error';
+  } else if (pending > 0 || cloudSession.serverLists.size < SYNCED_LIST_COUNT) {
+    icon = 'sync';
+    text = 'Sincronizando...';
+    title = 'Subiendo o recibiendo datos de la nube.';
+    state = 'syncing';
+  }
+  el.classList.toggle('syncing', state === 'syncing');
+  el.classList.toggle('sync-error', state === 'error');
+  el.title = title;
+  el.innerHTML = `
+    <span class="material-symbols-outlined sync-icon">${icon}</span>
+    <span class="sync-text">${text}</span>
+  `;
+}
+
+// Si no se pudieron separar los datos de otra cuenta, en esta sesión no se guarda nada en este
+// dispositivo: se avisa y la acción no sigue (así nada se mezcla con esa cuenta ni se sube a esta)
+function canChangeLocalData() {
+  if (!isLocalDataLocked()) return true;
+  alert("No se puede guardar: el almacenamiento del navegador está lleno y este dispositivo aún tiene datos de otra cuenta. Libera espacio en el navegador y vuelve a iniciar sesión.");
+  return false;
 }
 
 // Vuelve a pintar las vistas que muestran datos locales tras cambiar de cuenta
@@ -1081,7 +1133,8 @@ function setLoading(isLoading) {
 // ==========================================
 
 function saveDictionaryWord(dictData, isFavorite = false) {
-  if (!dictData) return null;
+  // Sin aviso: se llama sola tras cada consulta del diccionario (ver canChangeLocalData)
+  if (!dictData || isLocalDataLocked()) return null;
   let parsed = dictData;
   if (typeof dictData === 'string') {
     try {
@@ -1118,8 +1171,8 @@ function saveDictionaryWord(dictData, isFavorite = false) {
   setSavedDictionaryWords(words);
 
   // El id se marca como sincronizado solo cuando el servidor confirma la escritura (ver reconcileWithCloud)
-  if (currentUser) {
-    uploadDictionaryWord(currentUser.uid, wordItem);
+  if (syncUid) {
+    uploadDictionaryWord(syncUid, wordItem);
   }
 
   return wordItem;
@@ -1130,14 +1183,12 @@ function deleteDictionaryWord(wordId) {
   words = words.filter(w => w.id !== wordId);
   setSavedDictionaryWords(words);
 
-  if (currentUser) {
-    const dictSyncedKey = `syncedDictIds_${currentUser.uid}`;
+  if (syncUid) {
+    const dictSyncedKey = `syncedDictIds_${syncUid}`;
     const synced = getSyncedIds(dictSyncedKey);
     synced.delete(wordId);
     setSyncedIds(dictSyncedKey, synced);
-    deleteDictionaryWordFromCloud(currentUser.uid, wordId).catch(e => {
-      console.error("Error eliminando palabra de Firestore:", e);
-    });
+    trackCloudWrite(deleteDictionaryWordFromCloud(syncUid, wordId), "Error eliminando palabra de Firestore:");
   }
 
   if (currentDictionaryWord && currentDictionaryWord.id === wordId) {
@@ -1159,8 +1210,8 @@ function toggleDictionaryFavorite(wordId, newStatus) {
     setSavedDictionaryWords(words);
 
     // Se escribe el documento completo: funciona aunque aún no exista en la nube
-    if (currentUser) {
-      uploadDictionaryWord(currentUser.uid, item);
+    if (syncUid) {
+      uploadDictionaryWord(syncUid, item);
     }
   }
 }
@@ -1183,7 +1234,7 @@ function updateFavoriteBtnUI() {
 }
 
 function toggleCurrentFavorite() {
-  if (currentDictionaryWord) {
+  if (currentDictionaryWord && canChangeLocalData()) {
     const newStatus = !currentDictionaryWord.isFavorite;
     currentDictionaryWord.isFavorite = newStatus;
     const words = getSavedDictionaryWords();
@@ -1411,6 +1462,7 @@ function updateAddCardBtn(type) {
 }
 
 function addCurrentCardToDeck() {
+  if (!canChangeLocalData()) return;
   const card = buildCurrentCard();
   if (!card) {
     alert(currentCardType === 'phrase'
@@ -1425,19 +1477,19 @@ function addCurrentCardToDeck() {
   const cards = getSavedFlashcards();
   if (!cards.some(c => c.id === card.id)) {
     setSavedFlashcards([card, ...cards]);
-    if (currentUser) uploadFlashcard(currentUser.uid, card);
+    if (syncUid) uploadFlashcard(syncUid, card);
   }
   updateAddCardBtn(currentCardType);
 }
 
 function deleteDeckCard(cardId) {
   setSavedFlashcards(getSavedFlashcards().filter(c => c.id !== cardId));
-  if (currentUser) {
-    const syncedKey = `syncedFlashcardIds_${currentUser.uid}`;
+  if (syncUid) {
+    const syncedKey = `syncedFlashcardIds_${syncUid}`;
     const synced = getSyncedIds(syncedKey);
     synced.delete(cardId);
     setSyncedIds(syncedKey, synced);
-    deleteFlashcardFromCloud(currentUser.uid, cardId).catch(e => console.error("Error al eliminar la tarjeta de la nube:", e));
+    trackCloudWrite(deleteFlashcardFromCloud(syncUid, cardId), "Error al eliminar la tarjeta de la nube:");
   }
   if (currentModule && currentModule.deckType) renderDeckSection(dom.dynamicInputs, currentModule.deckType);
   if (currentModule && currentModule.id === 'saved_lessons') renderSavedLessonsView(savedFolderShown);
@@ -1534,9 +1586,9 @@ function changePhraseTag(newTag) {
   if (saved) {
     saved.content = updatedContent;
     saved.updatedAt = new Date().toISOString();
-    localStorage.setItem(LESSONS_KEY, JSON.stringify(lessons));
+    setSavedLessons(lessons);
     if (currentLoadedLesson) currentLoadedLesson = saved;
-    if (currentUser) uploadLesson(currentUser.uid, saved);
+    if (syncUid) uploadLesson(syncUid, saved);
   }
   renderPhraseDeckOutput();
   if (saved && currentModule && currentModule.id === 'saved_lessons') renderSavedLessonsView(savedFolderShown);
@@ -1587,6 +1639,7 @@ function showPhraseTagBar() {
 
 function saveCurrentLesson() {
     if(!currentResponseText) return;
+    if (!canChangeLocalData()) return;
     
     const lessons = getSavedLessons();
     // Prevenir duplicados comparando contenido
@@ -1604,11 +1657,11 @@ function saveCurrentLesson() {
     };
 
     lessons.push(newLesson);
-    localStorage.setItem(LESSONS_KEY, JSON.stringify(lessons));
+    setSavedLessons(lessons);
     
     // El id se marca como sincronizado solo cuando el servidor confirma la escritura (ver reconcileWithCloud)
-    if (currentUser) {
-        uploadLesson(currentUser.uid, newLesson);
+    if (syncUid) {
+        uploadLesson(syncUid, newLesson);
     }
     
     if(currentModule.id === 'saved_lessons') renderSavedLessonsView();
@@ -1881,12 +1934,12 @@ function renameLesson(id, newTitle) {
     if (!lesson) return;
     lesson.title = newTitle.slice(0, LESSON_TITLE_MAX);
     lesson.updatedAt = new Date().toISOString();
-    localStorage.setItem(LESSONS_KEY, JSON.stringify(lessons));
+    setSavedLessons(lessons);
     if (currentLoadedLesson && currentLoadedLesson.id === id) {
         currentLoadedLesson = lesson;
         currentLessonTitle = lesson.title;
     }
-    if (currentUser) uploadLesson(currentUser.uid, lesson);
+    if (syncUid) uploadLesson(syncUid, lesson);
 }
 
 function loadLesson(lesson) {
@@ -1960,14 +2013,14 @@ function deleteLesson(id, selectedModuleFilter) {
     if(!confirm("¿Seguro que quieres borrar esta lección?")) return;
     let lessons = getSavedLessons();
     lessons = lessons.filter(l => l.id !== id);
-    localStorage.setItem(LESSONS_KEY, JSON.stringify(lessons));
+    setSavedLessons(lessons);
     
-    if (currentUser) {
-        const lessonsSyncedKey = `syncedLessonIds_${currentUser.uid}`;
+    if (syncUid) {
+        const lessonsSyncedKey = `syncedLessonIds_${syncUid}`;
         const synced = getSyncedIds(lessonsSyncedKey);
         synced.delete(id);
         setSyncedIds(lessonsSyncedKey, synced);
-        deleteLessonFromCloud(currentUser.uid, id).catch(e => console.error("Error al eliminar de la nube:", e));
+        trackCloudWrite(deleteLessonFromCloud(syncUid, id), "Error al eliminar de la nube:");
     }
     
     renderSavedLessonsView(selectedModuleFilter);
@@ -2062,6 +2115,10 @@ function exportLessons() {
 function importLessons(e) {
     const file = e.target.files[0];
     if (!file) return;
+    if (!canChangeLocalData()) {
+        dom.importFile.value = '';
+        return;
+    }
     
     const reader = new FileReader();
     reader.onload = function(evt) {
@@ -2136,7 +2193,7 @@ function importLessons(e) {
                 }
             });
             if (newlyAddedLessons.length > 0) {
-                localStorage.setItem(LESSONS_KEY, JSON.stringify(mergedLessons));
+                setSavedLessons(mergedLessons);
             }
 
             const existingDict = getSavedDictionaryWords();
@@ -2159,10 +2216,10 @@ function importLessons(e) {
             }
 
             // Sincronizar los nuevos datos importados con Firebase si el usuario inició sesión
-            if (currentUser) {
-                newlyAddedLessons.forEach(lesson => uploadLesson(currentUser.uid, lesson));
-                newlyAddedDict.forEach(wordItem => uploadDictionaryWord(currentUser.uid, wordItem));
-                newlyAddedCards.forEach(card => uploadFlashcard(currentUser.uid, card));
+            if (syncUid) {
+                newlyAddedLessons.forEach(lesson => uploadLesson(syncUid, lesson));
+                newlyAddedDict.forEach(wordItem => uploadDictionaryWord(syncUid, wordItem));
+                newlyAddedCards.forEach(card => uploadFlashcard(syncUid, card));
             }
 
             alert(`¡Importación exitosa! Se añadieron ${newlyAddedLessons.length} lecciones, ${newlyAddedDict.length} palabras del diccionario y ${newlyAddedCards.length} tarjetas.`);
@@ -2182,8 +2239,9 @@ function importLessons(e) {
     reader.readAsText(file);
 }
 
-// Re-añadir el global listener para los textos en francés de lecciones cargadas y tarjetas
-dom.outputContent.addEventListener('click', (e) => {
+// Clics en los textos en francés (palabras, altavoces, traducciones, tarjetas). La corrección de
+// los ejercicios se pinta en #practice-result, fuera de #output-content: también lo necesita.
+function handleFrenchTextClick(e) {
   // 1. Clic en palabra individual
   if (e.target.classList.contains('fr-word')) {
     const word = cleanFrenchWord(e.target.textContent);
@@ -2234,7 +2292,9 @@ dom.outputContent.addEventListener('click', (e) => {
   if(cardInner) {
       cardInner.parentElement.classList.toggle('flipped');
   }
-});
+}
+dom.outputContent.addEventListener('click', handleFrenchTextClick);
+dom.practiceResult.addEventListener('click', handleFrenchTextClick);
 
 // --- INTERACTIVE CHAT ENGINE ---
 

@@ -2597,3 +2597,12 @@ body {
     display: none;
   }
 }
+
+.cloud-sync-status.sync-error {
+  background: var(--wrong-container);
+  color: var(--wrong);
+}
+
+.cloud-sync-status.sync-error .sync-icon {
+  color: var(--wrong);
+}
